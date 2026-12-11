@@ -67,6 +67,7 @@ window._LIB_URLS = {
   exceljs: 'https://cdnjs.cloudflare.com/ajax/libs/exceljs/4.3.0/exceljs.min.js',
   pdflib:  'https://cdnjs.cloudflare.com/ajax/libs/pdf-lib/1.17.1/pdf-lib.min.js',
   jsqr:    'https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.min.js',
+  zxing:   'https://cdn.jsdelivr.net/npm/@zxing/library@0.21.3/umd/index.min.js', // 1D barcode fallback (BarcodeDetector na ho tab)
   tesseract: 'https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js'   // Amazon label image se invoice number padhne ke liye (OCR)
 };
 function _ensureLib(name){
@@ -75,7 +76,10 @@ function _ensureLib(name){
   window._libPromises[name]=new Promise((resolve,reject)=>{
     const s=document.createElement('script');
     s.src=url;
+    // FIX: CDN hang ho jaaye to promise kabhi settle nahi hoti thi (scanner / Excel button hamesha atka rehta). 15s timeout.
+    const _to=setTimeout(function(){ s.onload=s.onerror=null; try{s.remove();}catch(e){} delete window._libPromises[name]; reject(new Error('Timeout loading '+name)); },15000);
     s.onload=function(){
+      clearTimeout(_to);
       if(name==='pdfjs'&&typeof pdfjsLib!=='undefined'){
         pdfjsLib.GlobalWorkerOptions.workerSrc='https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
       }
@@ -84,7 +88,7 @@ function _ensureLib(name){
       }
       resolve();
     };
-    s.onerror=function(){ delete window._libPromises[name]; reject(new Error('Failed to load '+name)); };
+    s.onerror=function(){ clearTimeout(_to); delete window._libPromises[name]; reject(new Error('Failed to load '+name)); };
     document.head.appendChild(s);
   });
   return window._libPromises[name];
@@ -96,6 +100,29 @@ function _prefetchHeavyLibs(){
   else setTimeout(kick,1500);
 }
 document.addEventListener('DOMContentLoaded',_prefetchHeavyLibs);
+</script>
+<script>
+// CRASH VISIBILITY: koi bhi JS error / unhandled promise ab chup-chaap feature band nahi karega — screen pe chhota
+// red toast aayega (4 sec me max 1) aur window._errLog me record hoga (console me `_errLog` likh ke dekho).
+(function(){
+  window._errLog=[]; var lastT=0;
+  function report(msg,src){
+    try{
+      if(!msg) return; msg=String(msg);
+      if(/ResizeObserver|^Script error\.?$|Failed to fetch|NetworkError|Load failed|AbortError|The play\(\) request|Non-Error promise rejection/i.test(msg)) return;
+      window._errLog.push({t:new Date().toISOString(),msg:msg,src:src||''}); if(window._errLog.length>50) window._errLog.shift();
+      try{ console.error('[SellerPro error]',msg,src||''); }catch(e){}
+      var now=Date.now(); if(now-lastT<4000) return; lastT=now;
+      if(typeof window.toast==='function') window.toast('⚠️ Error: '+msg.slice(0,90)+(src?' ('+src+')':''),'#dc2626',5000);
+    }catch(e){}
+  }
+  window.addEventListener('error',function(ev){
+    if(ev&&ev.target&&ev.target!==window) return; // script/img load errors alag handle hote hain
+    var f=String(ev.filename||'').split('/').pop();
+    report(ev.message,(f?f+':':'')+(ev.lineno||''));
+  });
+  window.addEventListener('unhandledrejection',function(ev){ var r=ev.reason; report((r&&r.message)||r,'promise'); });
+})();
 </script>
 <script>
 (function(){
@@ -1987,7 +2014,7 @@ body.dark .sp-inf2d{box-shadow:0 6px 32px rgba(0,0,0,.4);}
 </div>
 
 <!-- ── Report Column Filter (Excel-style) Modal ── -->
-<div id="repColFilterModal" onclick="if(event.target===this)repCloseColFilter()" style="display:none;position:fixed;inset:0;z-index:10020;align-items:flex-end;justify-content:center;backdrop-filter:blur(4px);background:rgba(0,0,0,.55)">
+<div id="repColFilterModal" onclick="if(event.target===this)repCloseColFilter()" style="display:none;position:fixed;inset:0;z-index:100050;align-items:flex-end;justify-content:center;backdrop-filter:blur(4px);background:rgba(0,0,0,.55)">
   <div style="background:#fff;border-radius:20px 20px 0 0;padding:18px 16px 20px;width:100%;max-width:480px;box-shadow:0 -8px 40px rgba(0,0,0,.18);max-height:75vh;display:flex;flex-direction:column;animation:slideUpModal .22s ease">
     <div style="width:40px;height:5px;border-radius:3px;background:#e5e7eb;margin:0 auto 14px"></div>
     <div style="font-size:14px;font-weight:900;color:#1a1a2e;margin-bottom:10px" id="repColFilterTitle">Filter</div>
@@ -3144,7 +3171,7 @@ async function returnAddAWB(awb) {
   const rc=document.getElementById('returnResultCard');
   if(rc){
     rc.style.display='block';
-    const typeLabel2=_retType==='wrong'?'\u26a0\ufe0f Wrong Product':_retType==='swap'?'\U0001f504 Product Swap':'\u2705 Sahi Return';
+    const typeLabel2=_retType==='wrong'?'\u26a0\ufe0f Wrong Product':_retType==='swap'?'\u{1f504} Product Swap':'\u2705 Sahi Return';
     const el=id=>document.getElementById(id);
     if(el('retAWB'))el('retAWB').textContent=awb;
     if(el('retSKU'))el('retSKU').textContent=productName||sku||'\u2014';
@@ -3152,7 +3179,7 @@ async function returnAddAWB(awb) {
     if(el('retCourier'))el('retCourier').textContent=courier||'\u2014';
     if(el('retStatus'))el('retStatus').innerHTML='<span style="color:#4ade80">'+typeLabel2+' Added!</span>';
   }
-  const typeLabel=_retType==='wrong'?'\u26a0\ufe0f Wrong':_retType==='swap'?'\U0001f504 Swap':'\u2705 Sahi';
+  const typeLabel=_retType==='wrong'?'\u26a0\ufe0f Wrong':_retType==='swap'?'\u{1f504} Swap':'\u2705 Sahi';
   toast('\u21a9\ufe0f Return: '+typeLabel+' \u2014 '+(productName||awb),'#f093fb');
   if(typeof playCoinSound==='function') playCoinSound();
   if(typeof greenFlash==='function') greenFlash('\u21a9\ufe0f '+(productName||awb));
@@ -3512,13 +3539,14 @@ async function confirmOK() {
       }
     }
     const rc = document.getElementById('returnResultCard');
-    rc.style.display = 'block';
-    document.getElementById('retAWB').textContent = awb;
-    document.getElementById('retSKU').textContent = productName;
-    document.getElementById('retQty').textContent = qty;
-    document.getElementById('retCourier').textContent = courier || '—';
+    const _rg = id => document.getElementById(id);
+    if(rc) rc.style.display = 'block';
+    if(_rg('retAWB')) _rg('retAWB').textContent = awb;
+    if(_rg('retSKU')) _rg('retSKU').textContent = productName;
+    if(_rg('retQty')) _rg('retQty').textContent = qty;
+    if(_rg('retCourier')) _rg('retCourier').textContent = courier || '—';
     const typeLabel = _retType === 'wrong' ? '⚠️ Wrong Product' : _retType === 'swap' ? '🔄 Product Swap' : '✅ Sahi Return';
-    document.getElementById('retStatus').innerHTML = '<span style="color:#4ade80">' + typeLabel + ' Confirmed!</span>';
+    if(_rg('retStatus')) _rg('retStatus').innerHTML = '<span style="color:#4ade80">' + typeLabel + ' Confirmed!</span>';
     toast('↩️ Return: ' + typeLabel + ' — ' + productName, '#f093fb');
   }
   if (navigator.vibrate) navigator.vibrate([40, 20, 80]);
@@ -4433,7 +4461,15 @@ window.addEventListener('load', function(){
 })();
 let _toastTimer;
 function toast(msg,color='#1e293b',duration=2800){const el=document.getElementById('toastEl');el.textContent=msg;el.style.background=color;el.classList.add('show');clearTimeout(_toastTimer);_toastTimer=setTimeout(()=>el.classList.remove('show'),duration);}
-function lFt(tbId,q,ctId){const tb=document.getElementById(tbId);if(!tb)return;const rows=tb.querySelectorAll('tbody tr');let n=0,total=rows.length;rows.forEach(r=>{const show=!q||r.textContent.toLowerCase().includes(q.toLowerCase());r.style.display=show?'':'none';if(show)n++;});const ct=document.getElementById(ctId);if(ct)ct.textContent=q?(n+'/'+total+' rows'):(total+' rows');}
+function lFt(tbId,q,ctId){
+  // FIX: Report overlay table ko clone karke dikhata hai (duplicate ids). Pehle getElementById sirf PEHLI (chhupi hui
+  // original) table ko filter karta tha — overlay me search box kuch karta hi nahi tha. Ab saari matching tables + counts update.
+  const tbs=document.querySelectorAll('[id="'+tbId+'"]');if(!tbs.length)return;
+  const ql=(q||'').toLowerCase();let n=0,total=0;
+  tbs.forEach(tb=>{const rows=tb.querySelectorAll('tbody tr');n=0;total=rows.length;rows.forEach(r=>{const show=!ql||r.textContent.toLowerCase().includes(ql);r.style.display=show?'':'none';if(show)n++;});});
+  const txt=q?(n+'/'+total+' rows'):(total+' rows');
+  document.querySelectorAll('[id="'+ctId+'"]').forEach(ct=>{ct.textContent=txt;});
+}
 function lLog(id,msg){const el=document.getElementById(id);if(el){el.innerHTML+=msg+'<br>';el.scrollTop=el.scrollHeight;}}
 function lSP(done,total){const pct=total?Math.round(done/total*100):0;const pb=document.getElementById('lPB');if(pb)pb.style.width=pct+'%';const pp=document.getElementById('lPP');if(pp)pp.textContent=done+'/'+total+' pages';}
 function lTab(id,btn){document.querySelectorAll('#lEV .tab-panel').forEach(p=>p.classList.remove('active'));document.querySelectorAll('#lEV .tab-btn').forEach(b=>b.classList.remove('active'));document.getElementById(id).classList.add('active');btn.classList.add('active');if(id==='lt2'){skuMasterLoad().then(()=>{lRender();lCheckAllMapped();});}}
@@ -4905,6 +4941,7 @@ const _IDB_CACHE_TTL_OVERRIDES = {
   'live_stock_cache': 32*24*60*60*1000, // Stock report — poora month (1-31 tarikh) tak
   'stock_in_cache': 30*24*60*60*1000,   // Stock In/Out data — 1 month
   '_live_stock_pending_writes': Infinity, // Stock ke pending cloud writes — jab tak flush na ho
+  'repT': 30*1000,                       // jis range me AAJ shamil hai uska report cache — sirf 30 sec (naye scans turant dikhein)
   'rep': 3*60*1000,                      // Report tool ka date-range cache (orders/cancels/returns) — sirf 3 min, warna "Aaj" report same din ke naye scans ke baad bhi purana data dikhayega
 };
 function _idbCacheTTLFor(key){
@@ -6740,11 +6777,9 @@ function _showClearDateSheet(items, dateFn, opts){
   sheet.addEventListener('click',e=>{ if(e.target===sheet) sheet.remove(); });
 }
 function getTodayStr(){
-  const d=new Date();
-  const yr=d.getFullYear();
-  const mo=String(d.getMonth()+1).padStart(2,'0');
-  const dy=String(d.getDate()).padStart(2,'0');
-  return yr+'-'+mo+'-'+dy;
+  // FIX: pehle device ki local date thi, jabki 'Kal' (tsToIST) aur midnight-clear IST pe chalte hain —
+  // device timezone alag ho to Aaj/Kal ek din khisak jaate the. Ab sab IST me consistent.
+  return tsToIST(Date.now());
 }
 function tsToIST(ts){
   const d = new Date(ts + 19800000);
@@ -7314,8 +7349,21 @@ async function clearOTPConfirm(){
 function clearOTPCancel(){
   document.getElementById('clearOTPModal').style.display='none';
 }
-async function startCameraScanner(videoId,onDetect,onError,cropCanvasId,onSeen){
-  await _ensureLib('jsqr');
+async function startCameraScanner(videoId,onDetect,onError,cropCanvasId,onSeen,opts){
+  opts=opts||{};
+  const hasBD=('BarcodeDetector' in window);
+  // FIX: pehle yahan `await _ensureLib('jsqr')` try/catch ke BAHAR tha — CDN fail/slow hone par
+  // sabhi scanners (Verify/RTO/Return/Cancel/Pending) bina kisi error ke atak jaate the, jabki
+  // BarcodeDetector wale phone ko jsQR ki zaroorat hi nahi hoti. Ab libs sirf fallback ke liye
+  // (BarcodeDetector na ho tab), aur max 6 sec se zyada wait nahi.
+  if(!hasBD){
+    try{
+      await Promise.race([
+        Promise.all([_ensureLib('jsqr').catch(()=>{}),_ensureLib('zxing').catch(()=>{})]),
+        new Promise(r=>setTimeout(r,6000))
+      ]);
+    }catch(e){}
+  }
   try{
     if(!navigator.mediaDevices||!navigator.mediaDevices.getUserMedia){
       onError('❌ Camera kaam nahi karega — file ko Chrome Downloads se direct open karo (content:// URL pe camera blocked hai).');
@@ -7359,77 +7407,157 @@ async function startCameraScanner(videoId,onDetect,onError,cropCanvasId,onSeen){
     });
     let active=true,lastVal='',lastTime=0,scanProcessing=false;
     const cropEl=cropCanvasId?document.getElementById(cropCanvasId):null;
+    // Dikhne wali strip (frame ka beech ka 30%) — yahi region "rectangle" hai jise user ko dikhta hai
+    const stripOf=()=>{const vh=v.videoHeight||0;const stripH=Math.round(vh*0.30);return{sy:Math.round((vh-stripH)/2),stripH:stripH};};
     if(cropEl){
       const cropCtx=cropEl.getContext('2d');
       const drawCrop=()=>{
         if(!active){cropCtx.clearRect(0,0,cropEl.width,cropEl.height);return;}
         if(v.readyState>=2&&v.videoWidth>0){
           const vw=v.videoWidth,vh=v.videoHeight,stripH=Math.round(vh*0.30),sy=Math.round((vh-stripH)/2);
-          cropEl.width=vw;cropEl.height=stripH;
+          // PERF FIX: canvas.width set karna har baar canvas ko clear+realloc karta hai (60 fps pe, 1080p width) — phone/laptop ko
+          // bahut bhaari padta tha aur UI atakta tha. Ab sirf size badalne par resize.
+          if(cropEl.width!==vw||cropEl.height!==stripH){cropEl.width=vw;cropEl.height=stripH;}
           cropCtx.drawImage(v,0,sy,vw,stripH,0,0,vw,stripH);
         }
         if(active)requestAnimationFrame(drawCrop);
       };
       drawCrop();
     }
-    if('BarcodeDetector' in window){
-      let detectorFailed=false;
-      let detector;
-      try{
-        detector=new BarcodeDetector({formats:['code_128','code_39','ean_13','ean_8','upc_a','upc_e','itf','codabar','data_matrix','qr_code']});
-      }catch(initErr){detectorFailed=true;}
-      if(!detectorFailed){
-        const scan=async()=>{
-          if(!active)return;
-          try{
-            if(v.readyState>=2){
-              const codes=await detector.detect(v);
-              if(codes.length>0){
-                const raw=codes[0].rawValue;
-                if(active&&onSeen){try{onSeen(raw);}catch(_e){}} // har frame me dikhne ki khabar (throttle se pehle)
-                if(active&&!scanProcessing&&(raw!==lastVal||Date.now()-lastTime>4000)){lastVal=raw;lastTime=Date.now();scanProcessing=true;Promise.resolve(onDetect(raw)).finally(()=>{setTimeout(()=>{scanProcessing=false;},1500);});}
-              }
-            }
-          }catch(e){
-            if(e.name==='InvalidStateError'||e.name==='NotSupportedError'){detectorFailed=true;}
-          }
-          if(active&&!detectorFailed) requestAnimationFrame(()=>setTimeout(scan,80));
-          else if(active&&detectorFailed) startJsQRLoop(); // seamless fallback
-        };
-        scan();
-      } else {
-        startJsQRLoop();
+    // Ek frame me jitne bhi codes mile unki list yahan aati hai: [{raw,fmt}]
+    // - onSeen har code ke liye (throttle se pehle) — "label abhi frame me hai" tracking ke liye
+    // - onDetect sirf ek chuna hua code (opts.pick se best match, warna pehla) pe, throttle ke baad
+    // FIX: pehle sirf codes[0] use hota tha — 2 barcode wale label (AWB + Order ID / QR) me frames ke
+    // beech code badalta rehta tha, jisse fake "duplicate" / "list me nahi mila" aata tha.
+    // FIX: onDetect sync throw kare to scanProcessing hamesha true reh jaata tha aur scanner mar jaata tha.
+    let lastAnySeen=0;
+    const handleCodes=(list)=>{
+      if(!active||!list||!list.length)return;
+      // opts.reArmOnAbsence: label frame se hata ke (absentGap ms) dobara dikhaya to same code ko naya scan maano
+      // (pehle raw===lastVal wala 4s gate asli duplicate label ko 4 sec tak chhupa deta tha). Sirf Verify me on.
+      const _now=Date.now();
+      if(opts.reArmOnAbsence&&_now-lastAnySeen>(opts.absentGap||1200))lastVal='';
+      lastAnySeen=_now;
+      if(onSeen){list.forEach(c=>{try{onSeen(c.raw,c.fmt);}catch(_e){}});}
+      let pick=list[0];
+      if(typeof opts.pick==='function'){try{pick=list.find(c=>opts.pick(c.raw,c.fmt))||list[0];}catch(_e){}}
+      const raw=pick.raw;
+      if(!scanProcessing&&(raw!==lastVal||Date.now()-lastTime>4000)){
+        lastVal=raw;lastTime=Date.now();scanProcessing=true;
+        // onDetect '__SCAN_IGNORED__' return kare (jaise unknown QR) to lock turant khul jaata hai taaki asli barcode late na pakda jaaye
+        Promise.resolve().then(()=>onDetect(raw,pick.fmt)).then(res=>{
+          if(res==='__SCAN_IGNORED__'){lastVal='';scanProcessing=false;return;}
+          setTimeout(()=>{scanProcessing=false;},1500);
+        }).catch(err=>{try{console.error('[scanner] onDetect error',err);}catch(_e){}setTimeout(()=>{scanProcessing=false;},1500);});
       }
-    } else {
-      startJsQRLoop();
+    };
+    let detector=null;
+    if(hasBD){
+      try{
+        let fmts=['code_128','code_39','ean_13','ean_8','upc_a','upc_e','itf','codabar','data_matrix','qr_code'];
+        // FIX: device jo format support nahi karta wo list me ho to constructor throw karta tha aur
+        // seedha QR-only jsQR fallback pe chale jaate the (1D barcode padhna band). Ab supported hi do.
+        try{const sup=await BarcodeDetector.getSupportedFormats();const f=fmts.filter(x=>sup.indexOf(x)!==-1);if(f.length)fmts=f;}catch(_e){}
+        detector=new BarcodeDetector({formats:fmts});
+      }catch(initErr){detector=null;}
     }
-    function startJsQRLoop(){
+    const runBD=async()=>{
+      if(!active)return;
+      let failed=false;
+      try{
+        if(v.readyState>=2&&v.videoWidth>0){
+          const found=await detector.detect(v);
+          let list=(found||[]).filter(c=>c&&c.rawValue).map(c=>({raw:c.rawValue,fmt:c.format,box:c.boundingBox}));
+          if(opts.stripOnly&&list.length){
+            const s=stripOf();
+            list=list.filter(c=>{if(!c.box)return true;const cy=c.box.y+c.box.height/2;return cy>=s.sy&&cy<=s.sy+s.stripH;});
+          }
+          handleCodes(list);
+        }
+      }catch(e){
+        if(e&&(e.name==='InvalidStateError'||e.name==='NotSupportedError'))failed=true;
+      }
+      if(!active)return;
+      if(failed){startFallbackLoop();return;} // seamless fallback
+      requestAnimationFrame(()=>setTimeout(runBD,80));
+    };
+    // Fallback (BarcodeDetector nahi: Windows/Linux desktop Chrome, iOS Safari, Firefox):
+    //  - jsQR  -> QR codes
+    //  - ZXing -> 1D barcodes (Code128 etc.) — pehle in browsers pe label ka barcode padha hi nahi jaata tha
+    function startFallbackLoop(){
+      _ensureLib('jsqr').catch(()=>{});_ensureLib('zxing').catch(()=>{});
       const canvas=document.createElement('canvas');
       const ctx=canvas.getContext('2d',{willReadFrequently:true}); // perf hint
+      const sc=document.createElement('canvas');
+      const sctx=sc.getContext('2d',{willReadFrequently:true});
+      let zxReader=null,tick=0,zxN=0;
+      const getZX=()=>{
+        if(zxReader!==null)return zxReader||null;
+        if(typeof ZXing==='undefined')return null; // abhi load ho rahi hai — agle frame me phir try
+        try{
+          const hints=new Map();
+          const BF=ZXing.BarcodeFormat;
+          hints.set(ZXing.DecodeHintType.POSSIBLE_FORMATS,[BF.CODE_128,BF.CODE_39,BF.EAN_13,BF.EAN_8,BF.UPC_A,BF.UPC_E,BF.ITF,BF.CODABAR]);
+          hints.set(ZXing.DecodeHintType.TRY_HARDER,true);
+          const r=new ZXing.MultiFormatReader();r.setHints(hints);zxReader=r;
+        }catch(e){zxReader=false;}
+        return zxReader||null;
+      };
+      const decode1D=(w,h,rgba)=>{
+        const rd=getZX();if(!rd)return null;
+        const n=w*h,lum=new Uint8ClampedArray(n);
+        for(let i=0,j=0;i<n;i++,j+=4){lum[i]=(rgba[j]*306+rgba[j+1]*601+rgba[j+2]*117)>>10;}
+        const src=new ZXing.RGBLuminanceSource(lum,w,h);
+        // Hybrid aur Global binarizer baari-baari — low-contrast / uneven light me dono me se ek chal jaata hai
+        zxN++;const bin=(zxN&1)?new ZXing.HybridBinarizer(src):new ZXing.GlobalHistogramBinarizer(src);
+        try{
+          const res=rd.decode(new ZXing.BinaryBitmap(bin));
+          const fmtName=String(ZXing.BarcodeFormat[res.getBarcodeFormat()]||'').toLowerCase();
+          return{raw:res.getText(),fmt:fmtName};
+        }catch(e){return null;}
+      };
       const scan=()=>{
-        if(!active){
-          canvas.width=0;canvas.height=0;
-          return;
-        }
+        if(!active){canvas.width=0;canvas.height=0;sc.width=0;sc.height=0;return;}
+        const _t0=performance.now();
         try{
           if(v.readyState>=2&&v.videoWidth>0){
-            canvas.width=v.videoWidth;canvas.height=v.videoHeight;
-            ctx.drawImage(v,0,0,canvas.width,canvas.height);
-            const imgData=ctx.getImageData(0,0,canvas.width,canvas.height);
-            if(typeof jsQR!=='undefined'){
-              const qr=jsQR(imgData.data,imgData.width,imgData.height,{inversionAttempts:'dontInvert'});
-              if(qr&&qr.data){
-                const raw=qr.data;
-                if(active&&onSeen){try{onSeen(raw);}catch(_e){}} // har frame me dikhne ki khabar (throttle se pehle)
-                if(active&&!scanProcessing&&(raw!==lastVal||Date.now()-lastTime>4000)){lastVal=raw;lastTime=Date.now();scanProcessing=true;Promise.resolve(onDetect(raw)).finally(()=>{setTimeout(()=>{scanProcessing=false;},1500);});}
-              }
+            tick++;
+            const list=[];
+            const vw=v.videoWidth,vh=v.videoHeight,s=stripOf();
+            // 1D barcodes — sirf strip se (tez + wahi jo user ko rectangle me dikh raha hai)
+            // PERF FIX: 1D (ZXing) aur QR (jsQR) baari-baari — dono ek hi tick me chalane se main thread ~40% busy rehta tha.
+            const _hasZX=typeof ZXing!=='undefined', _hasQR=typeof jsQR!=='undefined';
+            const _do1D=_hasZX&&(!_hasQR||(tick&1)===0), _doQR=_hasQR&&(!_hasZX||(tick&1)===1);
+            if(_do1D&&s.stripH>0){
+              const scale=vw>960?960/vw:1;
+              sc.width=Math.round(vw*scale);sc.height=Math.round(s.stripH*scale);
+              sctx.drawImage(v,0,s.sy,vw,s.stripH,0,0,sc.width,sc.height);
+              const id=sctx.getImageData(0,0,sc.width,sc.height);
+              const r1=decode1D(id.width,id.height,id.data);
+              if(r1&&r1.raw)list.push(r1);
             }
+            // QR — jsQR (strip-only mode me bhi sirf strip pe)
+            if(_doQR){
+              let qy=0,qh=vh;
+              if(opts.stripOnly&&s.stripH>0){qy=s.sy;qh=s.stripH;}
+              // PERF FIX: jsQR 1080p frame pe har 80ms chalta tha (UI freeze) — max 1024px wide pe downscale
+              const qsc=vw>1024?1024/vw:1,cw=Math.round(vw*qsc),ch=Math.round(qh*qsc);
+              if(canvas.width!==cw||canvas.height!==ch){canvas.width=cw;canvas.height=ch;}
+              ctx.drawImage(v,0,qy,vw,qh,0,0,cw,ch);
+              const imgData=ctx.getImageData(0,0,cw,ch);
+              const qr=jsQR(imgData.data,imgData.width,imgData.height,{inversionAttempts:'dontInvert'});
+              if(qr&&qr.data)list.push({raw:qr.data,fmt:'qr_code'});
+            }
+            handleCodes(list);
           }
         }catch(e){}
-        if(active)requestAnimationFrame(()=>setTimeout(scan,80));
+        // Adaptive throttle: decode jitna time le, agla frame utni der baad (kam se kam 80ms) — slow device pe UI responsive rahe
+        const _dt=performance.now()-_t0;
+        if(active)requestAnimationFrame(()=>setTimeout(scan,Math.max(80,Math.min(700,Math.round(_dt*2.5)))));
       };
       scan();
     }
+    if(detector)runBD();else startFallbackLoop();
     return{
       stream,
       stop:()=>{
@@ -10465,7 +10593,10 @@ function lReset(){
 // ═══════════════ VERIFY SCAN — helper se gum hui label pakdo ═══════════════
 let verifyAll=[], verifyScannedMap={}, verifyProductSel='__all__', verifyScanner=null, verifyLoading=false;
 let verifyActivePlatform='all', verifyActiveCourier='all';
-let verifyPres={code:'',last:0,handled:false}; // ek label ka 'dikhna' — jab tak frame me hai wahi ek scan hai
+let verifyPresMap={}; // AWB -> {last,handled}: label ka 'dikhna' — jab tak frame me hai wahi ek scan hai
+let verifyIdx=new Map(); // AWB / OrderID -> row (fast lookup)
+let verifyStarting=false;
+const _vEsc=s=>String(s==null?'':s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
 const VERIFY_ABSENT_GAP=1200; // itni der label frame se gayab rahe tabhi agli baar naya scan maana jayega
 let verifyDupScans={}; // awb -> kitni baar dobara scan hui (duplicate label)
 function verifyScanKey(){ return '_verifyScanned_'+getTodayStr(); }
@@ -10517,6 +10648,15 @@ async function verifyBuildList(){
     courier:r.courier||'',
     platform:(r.platform||'meesho').toLowerCase()
   })).filter(r=>r.awb && !r.awb.startsWith('MAN-'));
+  // lookup index: pehle AWB (priority), phir Order ID (+ '_1' suffix hata ke)
+  verifyIdx=new Map();
+  verifyAll.forEach(r=>{ if(!verifyIdx.has(r.awb)) verifyIdx.set(r.awb,r); });
+  verifyAll.forEach(r=>{
+    if(!r.orderId) return;
+    if(!verifyIdx.has(r.orderId)) verifyIdx.set(r.orderId,r);
+    const base=r.orderId.replace(/_\d+$/,'');
+    if(base && !verifyIdx.has(base)) verifyIdx.set(base,r);
+  });
 }
 async function verifyScanOpen(){
   verifyAudioCtx(); // tap ke andar audio unlock (mobile autoplay rule)
@@ -10538,6 +10678,7 @@ async function verifyScanOpen(){
   verifyActivePlatform='all';
   verifyActiveCourier='all';
   verifyDupScans={};
+  verifyPresMap={};
   const rc=document.getElementById('verifyResultCard'); if(rc) rc.style.display='none';
   verifyRenderPlatformCounts();
   verifySetPlatformChip('all');
@@ -10603,10 +10744,11 @@ function verifyBuildCourierChips(rows, platform){
   const activePlatform = platform || verifyActivePlatform || 'all';
   const allowedCouriers = PLATFORM_COURIERS[activePlatform] || null;
   const courierCount = new Map();
+  // FIX: pehle hardcoded list se bahar ke couriers (jaise Shadowfax / Ekart / koi naya) chips se gayab ho jaate the
+  // aur "All (n)" ka count asli total se kam dikhta tha. Ab sab couriers ginte hain.
   rows.forEach(r => {
     const c = (r.courier||'').trim();
     if(!c) return;
-    if(allowedCouriers && !allowedCouriers.includes(c)) return;
     courierCount.set(c, (courierCount.get(c)||0) + 1);
   });
   if(allowedCouriers && activePlatform !== 'all'){
@@ -10622,17 +10764,19 @@ function verifyBuildCourierChips(rows, platform){
     'ekart (s)':   {bg:'#fef9c3', border:'#eab308', color:'#854d0e', act:'#b45309'},
     'ekart (l)':   {bg:'#ede9fe', border:'#8b5cf6', color:'#5b21b6', act:'#6d28d9'},
     'ekart (delhivery)': {bg:'#ede9fe', border:'#8b5cf6', color:'#6d28d9', act:'#6d28d9'},
+    'fk (s)':   {bg:'#fef9c3', border:'#eab308', color:'#854d0e', act:'#b45309'},
+    'fk (l)':   {bg:'#ede9fe', border:'#8b5cf6', color:'#5b21b6', act:'#6d28d9'},
+    'fk (delhivery)': {bg:'#ede9fe', border:'#8b5cf6', color:'#6d28d9', act:'#6d28d9'},
     'amazon logistics':  {bg:'#1a1a2e', border:'#1a1a2e', color:'#ff9900', act:'#ff9900'},
   };
   const DEFAULT = {bg:'#f3f4f6', border:'#6b7280', color:'#374151', act:'#374151'};
-  const totalQty = [...courierCount.values()].reduce((s,v)=>s+v,0);
+  const totalQty = rows.length;
   let html = `<div style="font-size:9px;font-weight:800;color:#94a3b8;letter-spacing:1px;text-transform:uppercase;margin-bottom:5px">🚚 Courier</div>`;
   html += `<div id="vf_chips" style="display:flex;flex-wrap:wrap;gap:5px">`;
   const allActive = verifyActiveCourier === 'all';
   html += `<button onclick="verifyFilterCourier('all')" id="vcf_all" style="padding:6px 10px;border-radius:8px;border:2px solid #6366f1;background:${allActive?'#6366f1':'#f1f5f9'};color:${allActive?'#fff':'#6366f1'};font-size:10px;font-weight:800;cursor:pointer;white-space:nowrap;${allActive?'box-shadow:0 2px 8px rgba(0,0,0,.15)':''}">🌐 All (${totalQty})</button>`;
-  const orderedCouriers = allowedCouriers
-    ? allowedCouriers.filter(c => courierCount.has(c))
-    : [...courierCount.entries()].sort((a,b)=>b[1]-a[1]).map(([c])=>c);
+  const _extraCouriers = [...courierCount.keys()].filter(c => !allowedCouriers || !allowedCouriers.includes(c)).sort((a,b)=>courierCount.get(b)-courierCount.get(a));
+  const orderedCouriers = (allowedCouriers ? allowedCouriers.filter(c => courierCount.has(c)) : []).concat(_extraCouriers);
   orderedCouriers.forEach(courier => {
     const qty = courierCount.get(courier) || 0;
     const key = courier.toLowerCase();
@@ -10698,13 +10842,13 @@ function verifyRenderAll(){
   document.getElementById('verifyPendingCount').textContent=pending.length;
   document.getElementById('verifyMissingCountLbl').textContent=pending.length;
   const mtb=document.getElementById('verifyMissingTbody');
-  mtb.innerHTML=pending.map(r=>`<tr><td style="font-family:'Fira Code',monospace;font-weight:800;color:#dc2626;padding:6px 8px">${r.awb}</td><td style="padding:6px 8px">${r.product}</td><td style="padding:6px 8px"><span class="pill">${r.courier}</span></td></tr>`).join('');
+  mtb.innerHTML=pending.map(r=>`<tr><td style="font-family:'Fira Code',monospace;font-weight:800;color:#dc2626;padding:6px 8px">${_vEsc(r.awb)}</td><td style="padding:6px 8px">${_vEsc(r.product)}</td><td style="padding:6px 8px"><span class="pill">${_vEsc(r.courier)}</span></td></tr>`).join('');
   document.getElementById('verifyMissingEmpty').style.display=pending.length?'none':'block';
   verifyRenderDupBanner();
   const stb=document.getElementById('verifyScannedTbody');
   stb.innerHTML=scanned.map(r=>{
     const ts=verifyScannedMap[r.awb]||Date.now();
-    return `<tr><td style="font-family:'Fira Code',monospace;font-weight:800;color:#16a34a;padding:6px 8px">${r.awb}</td><td style="padding:6px 8px">${r.product}</td><td style="padding:6px 8px;font-size:10px;color:#9ca3af">${new Date(ts).toLocaleTimeString()}</td></tr>`;
+    return `<tr><td style="font-family:'Fira Code',monospace;font-weight:800;color:#16a34a;padding:6px 8px">${_vEsc(r.awb)}</td><td style="padding:6px 8px">${_vEsc(r.product)}</td><td style="padding:6px 8px;font-size:10px;color:#9ca3af">${new Date(ts).toLocaleTimeString()}</td></tr>`;
   }).join('');
 }
 // Duplicate labels: (a) batch me same AWB ke 2+ labels chhape hain, (b) same label dobara scan hui
@@ -10725,7 +10869,7 @@ function verifyRenderDupBanner(){
   }
   el.innerHTML=h; el.style.display='block';
 }
-function verifyShowResult(type,html){
+function verifyShowResult(type,html,lblText){
   const card=document.getElementById('verifyResultCard');
   const lbl=document.getElementById('verifyResultLabel');
   const det=document.getElementById('verifyResultDetail');
@@ -10737,7 +10881,7 @@ function verifyShowResult(type,html){
   };
   const s=styles[type];
   card.style.background=s.bg;card.style.border='1.5px solid '+s.border;
-  lbl.textContent=s.lbl;lbl.style.color=s.lc;
+  lbl.textContent=lblText||s.lbl;lbl.style.color=s.lc;
   det.innerHTML=html;
   card.style.display='block';
 }
@@ -10785,43 +10929,76 @@ function verifyFeedback(kind,text){
   clearTimeout(_vFlashTimer);
   _vFlashTimer=setTimeout(()=>{ ov.style.opacity='0'; },cfg.ms);
 }
+// ── lookup: AWB / Order ID (+ QR/2D payload ke andar chhupa AWB) → row ──
+function verifyFindMatch(code){
+  if(!code||!verifyIdx.size) return null;
+  let m=verifyIdx.get(code); if(m) return m;
+  // label ka QR / DataMatrix payload (URL ya JSON) — usme AWB / Order ID token ke roop me ho sakta hai
+  if(code.length>=16){
+    const toks=code.match(/[A-Z0-9][A-Z0-9_-]{7,}/g);
+    if(toks){ for(let i=0;i<toks.length;i++){ m=verifyIdx.get(toks[i]); if(m) return m; } }
+  }
+  return null;
+}
+function verifyPickCode(raw){ return !!verifyFindMatch(String(raw||'').trim().toUpperCase()); }
+// "Label frame me dikh raha hai" tracking — ab AWB ke hisaab se (raw code ke hisaab se nahi) aur ek saath kayi labels ke liye.
+// FIX: pehle ek hi slot tha aur raw code se match hota tha: Flipkart jaise 2-barcode label (AWB + OD order id) me
+// frames ke beech code badalta tha → same label dobara 'scan' hoke FAKE "DUPLICATE LABEL" aata tha.
 function verifyOnSeen(raw){
   const code=(raw||'').trim().toUpperCase(); if(!code) return;
+  const m=verifyFindMatch(code);
+  const key=m?m.awb:code;
   const now=Date.now();
-  if(verifyPres.code!==code || now-verifyPres.last>VERIFY_ABSENT_GAP) verifyPres={code:code,last:now,handled:false};
-  else verifyPres.last=now;
+  const p=verifyPresMap[key];
+  if(!p || now-p.last>VERIFY_ABSENT_GAP) verifyPresMap[key]={last:now,handled:false};
+  else p.last=now;
+  const ks=Object.keys(verifyPresMap);
+  if(ks.length>300){ ks.forEach(k=>{ if(now-verifyPresMap[k].last>15000) delete verifyPresMap[k]; }); }
 }
-function verifyHandleCode(raw,fromCamera){
+function verifyHandleCode(raw,fromCamera,fmt){
   const code=(raw||'').trim().toUpperCase();
   if(!code)return;
-  // FAKE-DUPLICATE FIX: camera me label jab tak dikh raha hai wo EK hi scan hai (verifyOnSeen har frame track karta hai).
-  // Label frame se hata kar dobara (ya same AWB ka dusra label) dikhao to naya scan => asli duplicate pakda jayega.
-  // Manual entry pe ye rule nahi.
+  const match=verifyFindMatch(code);
+  // Camera me label jab tak frame me hai wo EK hi scan hai. Label hata ke dobara (ya same AWB ka dusra label) dikhao
+  // to naya scan => asli duplicate pakda jayega. Manual entry pe ye rule nahi.
   if(fromCamera){
-    if(verifyPres.code===code && verifyPres.handled) return; // wahi label abhi bhi frame me hai
-    verifyPres={code:code,last:Date.now(),handled:true};
+    const key=match?match.awb:code;
+    const p=verifyPresMap[key];
+    if(p&&p.handled){ p.last=Date.now(); return; } // wahi label abhi bhi frame me hai
+    // Unknown QR/DataMatrix (label ka extra 2D code) pe red alarm nahi — asli barcode agle frame me aa sakta hai
+    if(!match && /qr|data_?matrix|aztec|pdf417/i.test(fmt||'')) return '__SCAN_IGNORED__';
+    verifyPresMap[key]={last:Date.now(),handled:true};
   }
-  const match=verifyAll.find(r=>r.awb===code||(r.orderId&&r.orderId===code));
   if(!match){
-    verifyShowResult('miss',`Scan hua code: <span style="font-family:monospace">${code}</span><br>Ye is batch ki list mein nahi hai.`);
+    verifyShowResult('miss',`Scan hua code: <span style="font-family:monospace">${_vEsc(code)}</span><br>Ye is batch ki list mein nahi hai.`);
     verifyFeedback('red','❌ LIST ME NAHI MILA');
     return;
   }
+  const mProd=_vEsc(match.product), mAwb=_vEsc(match.awb);
   const already=!!verifyScannedMap[match.awb];
   if(already){
     verifyDupScans[match.awb]=(verifyDupScans[match.awb]||0)+1;
-    verifyShowResult('dup',`${match.product}<br><span style="font-family:monospace">${match.awb}</span> — already scan ho chuki hai. <b>DUPLICATE LABEL!</b> (${verifyDupScans[match.awb]} baar dobara)`);
+    verifyShowResult('dup',`${mProd}<br><span style="font-family:monospace">${mAwb}</span> — already scan ho chuki hai. <b>DUPLICATE LABEL!</b> (${verifyDupScans[match.awb]} baar dobara)`);
     verifyFeedback('yellow','🔁 DUPLICATE LABEL\n'+match.awb);
     verifyRenderDupBanner();
     return;
   }
   verifyScannedMap[match.awb]=Date.now();
   verifySaveScannedProgress();
-  if(verifyProductSel!=='__all__'&&match.product!==verifyProductSel){
-    verifyShowResult('other',`✅ Scan hui, par ye "${match.product}" ki hai (aap "${verifyProductSel}" scan kar rahe ho)<br><span style="font-family:monospace">${match.awb}</span>`);
+  // FIX: pehle sirf product check hota tha — Platform/Courier chip chuna ho (jaise "Valmo") aur dusre courier ka
+  // label scan ho to bhi green "MATCH" aa jaata tha. Ab wo bhi pakda jaata hai.
+  const platCourierOn = verifyActivePlatform!=='all' || verifyActiveCourier!=='all';
+  const inScope = !platCourierOn || verifyBasePlatformCourierFiltered().indexOf(match)!==-1;
+  if(!inScope){
+    const sel = verifyActiveCourier!=='all' ? verifyActiveCourier : verifyActivePlatform;
+    const have = match.courier || match.platform || '—';
+    verifyShowResult('other',`✅ Scan hui, par ye <b>${_vEsc(have)}</b> ki hai (aap <b>${_vEsc(sel)}</b> scan kar rahe ho)<br>${mProd}<br><span style="font-family:monospace">${mAwb}</span>`,'ℹ️ DUSRE COURIER KA SCAN');
+    verifyFeedback('red','⚠️ DUSRA COURIER\n'+have);
+  } else if(verifyProductSel!=='__all__'&&match.product!==verifyProductSel){
+    verifyShowResult('other',`✅ Scan hui, par ye "${mProd}" ki hai (aap "${_vEsc(verifyProductSel)}" scan kar rahe ho)<br><span style="font-family:monospace">${mAwb}</span>`);
     verifyFeedback('red','⚠️ DUSRA PRODUCT\n'+match.product);
   } else {
-    verifyShowResult('ok',`${match.product}<br><span style="font-family:monospace">${match.awb}</span>`);
+    verifyShowResult('ok',`${mProd}<br><span style="font-family:monospace">${mAwb}</span>`);
     verifyFeedback('green','✅ '+match.product);
   }
   verifyRenderAll();
@@ -10835,15 +11012,26 @@ function verifyManualSubmit(){
 }
 async function verifyStartScan(){
   verifyAudioCtx();
-  const scanner=await startCameraScanner('verifyVideo',(raw)=>verifyHandleCode(raw,true), err=>{
-    toast(err,'#dc2626');
+  // FIX: camera permission/start ke dauran button double-tap hone par 2 camera streams ban jaati thi (pehli leak ho jaati thi)
+  if(verifyStarting||verifyScanner) return;
+  verifyStarting=true;
+  try{
+    const scanner=await startCameraScanner('verifyVideo',(raw,fmt)=>verifyHandleCode(raw,true,fmt), err=>{
+      toast(err,'#dc2626');
+      document.getElementById('verifyScannerWrap').style.display='none';
+      document.getElementById('verifyScanBtn').style.display='';
+    },'verifyCropCanvas',verifyOnSeen,{pick:verifyPickCode,stripOnly:true,reArmOnAbsence:true,absentGap:VERIFY_ABSENT_GAP});
+    verifyScanner=scanner;
+    if(scanner){
+      document.getElementById('verifyScannerWrap').style.display='block';
+      document.getElementById('verifyScanBtn').style.display='none';
+    }
+  }catch(e){
+    toast('❌ Scanner start nahi hua: '+(e&&e.message||e),'#dc2626');
     document.getElementById('verifyScannerWrap').style.display='none';
     document.getElementById('verifyScanBtn').style.display='';
-  },'verifyCropCanvas',verifyOnSeen);
-  verifyScanner=scanner;
-  if(scanner){
-    document.getElementById('verifyScannerWrap').style.display='block';
-    document.getElementById('verifyScanBtn').style.display='none';
+  }finally{
+    verifyStarting=false;
   }
 }
 function verifyStopScan(){
@@ -10858,7 +11046,7 @@ async function verifyScanResetConfirm(){
   if(!ok) return;
   verifyScannedMap={};
   verifyDupScans={};
-  verifyPres={code:'',last:0,handled:false};
+  verifyPresMap={};
   verifySaveScannedProgress();
   const _rc=document.getElementById('verifyResultCard'); if(_rc) _rc.style.display='none';
   verifyRenderAll();
@@ -11871,7 +12059,7 @@ async function rtoStartScan(){
 function rtoStopScan(){if(rtoScanner){rtoScanner.stop();rtoScanner=null;}document.getElementById('rtoScannerWrap').style.display='none';document.getElementById('rtoScanBtn').style.display='';}
 function rtoToggleManual(){const w=document.getElementById('rtoManualWrap');const show=w.style.display!=='block';w.style.display=show?'block':'none';if(show)document.getElementById('rtoManualInput').focus();}
 function rtoManualLookup(){const val=document.getElementById('rtoManualInput').value.trim();if(val)rtoDoLookup(val);} // AWB ya Order ID dono handle hote hain rtoDoLookup mein
-let _repGenerating=false;async function repUpdateSessionCounts(){
+let _repGenerating=false;let _repRunId=0;async function repUpdateSessionCounts(){
   // No-op: repSessionDisp/repSessionCancel/repSessionNet elements don't exist anywhere in the HTML,
   // so this function's output was never visible. It used to fetch the full orders+cancels tables
   // from Supabase on every call (page load, date-picker changes) purely to discard the result —
@@ -12070,11 +12258,13 @@ function repOverlayDownload(){
 async function repDlCancelExcel(){
   await _ensureLib('exceljs');
   if(typeof ExcelJS==='undefined'){ toast('❌ ExcelJS load nahi hui','#dc2626'); return; }
-  const {filteredCancels, dateFrom, dateTo} = _repData;
-  if(!filteredCancels || !filteredCancels.length){ toast('❌ Cancel data nahi hai','#f59e0b'); return; }
+  const {dateFrom, dateTo} = _repData;
+  // FIX: Excel hamesha saari rows export karta tha — screen pe jo column-filter laga hai wo ignore hota tha.
+  const filteredCancels = _repApplyColFilters('cancel', _repData.filteredCancels||[]);
+  if(!filteredCancels || !filteredCancels.length){ toast('❌ Cancel data nahi hai (filter ke baad 0 rows)','#f59e0b'); return; }
   const wb = new ExcelJS.Workbook();
   const ws = wb.addWorksheet('Cancel Orders');
-  const hRow = ws.addRow(['#','AWB','Product Name','SKU','Qty','Courier','Order ID','Date']);
+  const hRow = ws.addRow(['#','AWB','Product Name','SKU','Qty','Courier','Order ID','Date','Order Date']);
   hRow.eachCell(c=>{
     c.font = {bold:true, size:11, color:{argb:'FFFFFFFF'}, name:'Calibri'};
     c.fill = {type:'pattern', pattern:'solid', fgColor:{argb:'FFDC2626'}};
@@ -12085,13 +12275,14 @@ async function repDlCancelExcel(){
   filteredCancels.forEach((r,i)=>{
     const row = ws.addRow([
       i+1,
-      r.awb||'—',
+      (r.awb&&!r.awb.startsWith('MAN-'))?r.awb:'—',
       r.productName||skuLookup(r.sku)||r.sku||'—',
       r.sku||'—',
       r.qty||1,
       r.courier||'—',
       r.orderId||r.order_id||'—',
-      r.date||'—'
+      _repCancelDate(r)||'—',
+      _repOrderDateIso(r)||'—'
     ]);
     row.eachCell(c=>{
       c.font = {size:10, name:'Calibri'};
@@ -12102,7 +12293,7 @@ async function repDlCancelExcel(){
     row.getCell(5).alignment = {horizontal:'center'};
   });
   ws.columns = [
-    {width:5},{width:22},{width:30},{width:18},{width:6},{width:14},{width:20},{width:14}
+    {width:5},{width:22},{width:30},{width:18},{width:6},{width:14},{width:20},{width:14},{width:14}
   ];
   const fDate = dateFrom ? dateFrom.replace(/-/g,'_') : getTodayStr().replace(/-/g,'_');
   const buf = await wb.xlsx.writeBuffer();
@@ -12115,8 +12306,9 @@ async function repDlCancelExcel(){
 async function repDlReturnExcel(){
   await _ensureLib('exceljs');
   if(typeof ExcelJS==='undefined'){ toast('❌ ExcelJS load nahi hui','#dc2626'); return; }
-  const {filteredReturns, dateFrom} = _repData;
-  if(!filteredReturns || !filteredReturns.length){ toast('❌ Return data nahi hai','#f59e0b'); return; }
+  const {dateFrom} = _repData;
+  const filteredReturns = _repApplyColFilters('return', _repData.filteredReturns||[]);
+  if(!filteredReturns || !filteredReturns.length){ toast('❌ Return data nahi hai (filter ke baad 0 rows)','#f59e0b'); return; }
   const wb = new ExcelJS.Workbook();
   const ws = wb.addWorksheet('Return Orders');
   const hRow = ws.addRow(['#','AWB','Product Name','Actual/Swap Detail','Qty','Courier','Return Type']);
@@ -12215,7 +12407,9 @@ async function repGenerateAndShow(type){
   // normal karo aur error dikhao, taaki user ko koi escape mile, chahe wajah (slow net,
   // bada data) kuch bhi ho.
   const _timeoutGuard=new Promise(res=>setTimeout(()=>res('__TIMEOUT__'),25000));
+  const _mineRun=_repRunId+1; // repGenerate() sync start me _repRunId badhata hai
   const _result=await Promise.race([repGenerate(), _timeoutGuard]);
+  if(_repRunId!==_mineRun && _result!=='__TIMEOUT__') return; // is beech naya Aaj/Kal/tab dab gaya — wahi overlay dikhayega
   if(_result==='__TIMEOUT__'){
     _repGenerating=false;
     const _rb=document.getElementById('repGenerateBtn');
@@ -12254,6 +12448,7 @@ function repShowOverlay(type){
     cancel:  { icon:'❌', label:'Cancel Report',  color1:'#ef4444', color2:'#dc2626', srcId:'rpt4', countId:'repCancelCt' },
   };
   const c = cfg[type] || cfg.orders;
+  _repCurrentType = cfg[type] ? type : 'orders'; // overlay jo dikha raha hai wahi "current type" (count sync / Excel ke liye)
   icon.textContent  = c.icon;
   title.textContent = c.label;
   topBar.style.background = `linear-gradient(135deg,${c.color1},${c.color2})`;
@@ -12303,6 +12498,29 @@ function repShowOverlay(type){
   repOvUpdateMasterBadge();
   _repSetLandscape(overlay);
 }
+// ── Cancel/Return report helpers (date normalise + overlay count sync) ──
+// FIX: Cancel table ka "Date" column pehle `orderDate` (ISO, sirf packet-sheet wale Xpress Bees/Delhivery rows me) aur
+// `ts.toLocaleDateString('en-IN')` (9/12/2026, baaki rows me) MIX karke dikhata tha. Isliye "Kal" filter ke baad bhi
+// 2026-12-02 / 12-03 / 12-08 wali rows dikhti thi (wo ORDER date thi, cancel to kal hi hui). Ab Date = CANCEL date
+// (wahi jo Aaj/Kal filter use karta hai), ek hi format (DD/MM/YYYY); order date neeche chhoti line me alag.
+function _repFmtDMY(iso){
+  const m=String(iso||'').match(/^(\d{4})-(\d{2})-(\d{2})/);
+  return m?(m[3]+'/'+m[2]+'/'+m[1]):'';
+}
+function _repCancelDate(r){
+  return _repNormDate(r.date)||(r.ts?tsToIST(Number(r.ts)):'')||_repNormDate(r.orderDate)||'';
+}
+function _repOrderDateIso(r){ return _repNormDate(r.orderDate||r.order_date)||''; }
+function _repSyncOverlayCount(){
+  // Overlay ke top-bar ka count (jaise "22 cancels") column-filter lagne par bhi update ho
+  const ov=document.getElementById('repFullOverlay');
+  if(!ov||ov.style.display==='none') return;
+  const cntEl=document.getElementById('repOverlayCount'); if(!cntEl) return;
+  const id=_repCurrentType==='cancel'?'repCancelCt':_repCurrentType==='returns'?'repReturnCt':null;
+  if(!id) return;
+  const el=document.querySelector('#repOverlayContent [id="'+id+'"]')||document.getElementById(id);
+  if(el) cntEl.textContent=el.textContent;
+}
 // ── Excel-style Column Filters for Cancel/Return report tables ──────────
 let _repColFilters = {cancel:{}, return:{}}; // {colKey: Set(values)} — key absent = no filter
 let _repColFilterCtx = null;
@@ -12313,7 +12531,7 @@ const _repCancelCols = [
   {key:'qty', label:'Qty', get:r=>String(r.qty||1)},
   {key:'courier', label:'Courier', get:r=>r.courier||'—'},
   {key:'orderId', label:'Order ID', get:r=>r.orderId||'—'},
-  {key:'date', label:'Date', get:r=>r.orderDate||(r.ts?new Date(r.ts).toLocaleDateString('en-IN'):'—')}
+  {key:'date', label:'Date', get:r=>_repFmtDMY(_repCancelDate(r))||'—'}
 ];
 const _repReturnCols = [
   {key:'awb', label:'AWB', get:r=>(r.awb&&!r.awb.startsWith('MAN-'))?r.awb:'—'},
@@ -12347,7 +12565,10 @@ function repOpenColFilter(type,colKey,ev){
   const col=_repGetCols(type).find(c=>c.key===colKey);
   if(!col) return;
   const rows=_repRowsExcluding(type,colKey);
-  const uniqueVals=[...new Set(rows.map(col.get))].sort((a,b)=>String(a).localeCompare(String(b),undefined,{numeric:true}));
+  const _dk=v=>String(v).split('/').reverse().join(''); // DD/MM/YYYY -> YYYYMMDD (chronological sort)
+  const uniqueVals=[...new Set(rows.map(col.get))].sort((a,b)=>colKey==='date'
+    ? _dk(a).localeCompare(_dk(b))
+    : String(a).localeCompare(String(b),undefined,{numeric:true}));
   const existing=_repColFilters[type][colKey];
   const selected = existing ? new Set(existing) : new Set(uniqueVals);
   _repColFilterCtx={type,colKey,uniqueVals,selected};
@@ -12390,7 +12611,8 @@ function repCloseColFilter(){
 function repColFilterApply(){
   if(!_repColFilterCtx) return;
   const {type,colKey,uniqueVals,selected}=_repColFilterCtx;
-  if(selected.size>=uniqueVals.length){ delete _repColFilters[type][colKey]; }
+  // FIX: sirf size compare karna galat tha (purane hidden values selected me reh sakte hain) — har visible value ko check karo
+  if(uniqueVals.every(v=>selected.has(v))){ delete _repColFilters[type][colKey]; }
   else { _repColFilters[type][colKey]=selected; }
   repCloseColFilter();
   repRenderFilteredTables();
@@ -12405,7 +12627,10 @@ function repClearAllColFilters(){
 function _repQAll(id){ return document.querySelectorAll('[id="'+id+'"]'); }
 function _repBuildCancelRowTr(r,i){
   const prodName=r.productName||skuLookup(r.sku)||r.sku||'—';
-  const scanDate=r.orderDate||(r.ts?new Date(r.ts).toLocaleDateString('en-IN'):'—');
+  const _cd=_repFmtDMY(_repCancelDate(r))||'—';
+  const _odIso=_repOrderDateIso(r);
+  const _od=_repFmtDMY(_odIso);
+  const scanDate=_cd+((_od&&_od!==_cd)?'<div style="font-size:9px;color:#6b7280;margin-top:1px;white-space:nowrap">Order: '+_od+'</div>':'');
   const tr=document.createElement('tr');
   tr.style.background=i%2===0?'#fff':'#fff5f5';
   tr.innerHTML=
@@ -12446,6 +12671,7 @@ function _repRenderCancelRows(baseRows){
   const activeCt=Object.keys(_repColFilters.cancel).filter(k=>_repColFilters.cancel[k]).length;
   _repQAll('repCancelCt').forEach(el=>{ el.textContent=rows.length+' cancels'+(activeCt?' (filtered)':''); });
   _updateRepFilterIcons();
+  _repSyncOverlayCount();
 }
 function _repRetDiagText(){
   const d=window._repRetDiag||{};
@@ -12489,6 +12715,7 @@ function _repRenderReturnRows(baseRows){
   _repQAll('repReturnCt').forEach(el=>{ el.textContent=rows.length+' returns'+(activeCt?' (filtered)':''); });
   _repQAll('repReturnCt2').forEach(el=>{ el.textContent=rows.length+' returns'+(activeCt?' (filtered)':''); });
   _updateRepFilterIcons();
+  _repSyncOverlayCount();
 }
 function _updateRepFilterIcons(){
   ['cancel','return'].forEach(type=>{
@@ -12582,7 +12809,11 @@ async function _repMergeLocalReturns(base,dFrom,dTo,openRange){
   return out;
 }
 async function repGenerate(){
-  if(_repGenerating){toast('⏳ Report ban rahi hai — thoda rukko...','#6366f1');return;}
+  // FIX (race): Aaj → Kal jaldi dabane par pehle pichli report poori hone tak dusri call drop ho jaati thi (ya dono ek saath
+  // chalke purani date ka data nayi date ke upar aa jaata tha). Ab har call ko run-id milta hai; naya run purane ko supersede karta hai
+  // aur purana apna data kabhi screen / _repData me nahi likhta.
+  const _myRun=++_repRunId;
+  const _stale=()=>_myRun!==_repRunId;
   _repGenerating=true;
   _repColFilters={cancel:{},return:{}}; // naya report — purane column-filters reset
   const repBtn=document.getElementById('repGenerateBtn');
@@ -12610,7 +12841,7 @@ async function repGenerate(){
     try{
       const oFrom=dateFrom||'2000-01-01';
       const oTo=dateTo||getTodayStr();
-      const cacheKey='rep_orders_'+oFrom+'_'+oTo;
+      const cacheKey=(oTo>=getTodayStr()?'repT_':'rep_')+'orders_'+oFrom+'_'+oTo;
       const cachedOrders=await idbCacheGet(cacheKey);
       if(cachedOrders && cachedOrders.length){
         sourceOrders=cachedOrders;
@@ -12630,6 +12861,7 @@ async function repGenerate(){
     sourceOrders=savedOrders||[];
     if(sourceOrders.length) usingMemory=true;
   }
+  if(_stale()) return;
   sourceOrders=_dedupeNoAwb(sourceOrders);     // purani duplicate Amazon rows (cache me ho tab bhi) double count na hon
   let orders=sourceOrders;
   if(dateFrom||dateTo){
@@ -12708,7 +12940,7 @@ async function repGenerate(){
     try{
       let qFrom=dateFrom||'2000-01-01';
       let qTo=dateTo||getTodayStr();
-      const cacheKey='rep_cancels_'+qFrom+'_'+qTo;
+      const cacheKey=(qTo>=getTodayStr()?'repT_':'rep_')+'cancels_'+qFrom+'_'+qTo;
       const cachedCancels=await idbCacheGet(cacheKey);
       if(cachedCancels && cachedCancels.length){
         filteredCancels=cachedCancels;
@@ -12736,6 +12968,7 @@ async function repGenerate(){
   } else {
     filteredCancels=await _cancelsFallback(dateFrom,dateTo);
   }
+  if(_stale()) return;
   const cancelledAWBs = new Set(
     filteredCancels
       .filter(r => !r.reprocessed)
@@ -12827,7 +13060,7 @@ async function repGenerate(){
     try{
       const rFrom=dateFrom||'2000-01-01';
       const rTo=dateTo||getTodayStr();
-      const cacheKey='rep_returns_'+rFrom+'_'+rTo;
+      const cacheKey=(rTo>=getTodayStr()?'repT_':'rep_')+'returns_'+rFrom+'_'+rTo;
       const cachedReturns=await idbCacheGet(cacheKey);
       if(cachedReturns && cachedReturns.length){
         filteredReturns=cachedReturns;
@@ -12848,6 +13081,7 @@ async function repGenerate(){
     filteredReturns=await _returnsFallback(dateFrom,dateTo);
   }
   try{ filteredReturns=await _repMergeLocalReturns(filteredReturns,dateFrom||'2000-01-01',dateTo||getTodayStr(),!dateFrom&&!dateTo); }catch(e){}
+  if(_stale()) return;
   if(!filteredReturns.length && _repCurrentType==='returns') toast('ℹ️ '+_repRetDiagText(),'#7c3aed',9000);
   _repRenderReturnRows(filteredReturns);
   filteredReturns.forEach(r=>{
@@ -12986,14 +13220,18 @@ async function repGenerate(){
   document.getElementById('repResult').style.display='block';
   _repData={productMap,courierMap,filteredReturns,filteredCancels,dateFrom,dateTo};
   }catch(err){
-    const msg='❌ Report error: '+(err.message||String(err));
-    document.getElementById('repErr').textContent=msg;
-    document.getElementById('repErr').classList.add('show');
-    toast('Report Error: '+(err.message||String(err)),'#dc2626');
+    if(!_stale()){
+      const msg='❌ Report error: '+(err.message||String(err));
+      document.getElementById('repErr').textContent=msg;
+      document.getElementById('repErr').classList.add('show');
+      toast('Report Error: '+(err.message||String(err)),'#dc2626');
+    }
   } finally {
-    _repGenerating=false;
-    const _rb=document.getElementById('repGenerateBtn');
-    if(_rb){_rb.disabled=false;_rb.textContent='📦 Orders';}
+    if(!_stale()){ // sirf sabse naya run flag/button reset kare
+      _repGenerating=false;
+      const _rb=document.getElementById('repGenerateBtn');
+      if(_rb){_rb.disabled=false;_rb.textContent='📦 Orders';}
+    }
   }
 }
 function repPickDate(preset, silent){
@@ -13026,6 +13264,7 @@ function repPickDate(preset, silent){
   const _ovTo=document.getElementById('repOvDateTo');
   if(_ovFrom&&from)_ovFrom.value=from.value||'';
   if(_ovTo&&to)_ovTo.value=to.value||'';
+  if(preset!=='custom'){ const _ocw=document.getElementById('repOvCustomWrap'); if(_ocw) _ocw.style.display='none'; }
   repUpdateSessionCounts();
   // FIX: "Aaj"/"Kal" dabate hi us date ki report seedha ban kar dikh jaaye — "Custom" sirf
   // date-filter reveal karta hai, report tab jab user khud koi type (Orders/Returns/Cancel)
@@ -16631,7 +16870,9 @@ function repOverlaySwitchType(type){
 }
 async function repOverlayRefresh(){
   if(!(document.getElementById('repDateFrom')||{}).value){ repShowHint(); return; } // date chuni hi nahi
+  const _mineRun=_repRunId+1;
   await repGenerate();
+  if(_repRunId!==_mineRun) return; // naya refresh chal raha hai — wahi screen update karega (purana data upar na aaye)
   repShowOverlay(_repCurrentType || 'orders');
 }
 function repOvUpdateMasterBadge(){
