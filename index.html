@@ -11989,7 +11989,21 @@ function rtoRemoveConfirm(i){
     toast('🗑️ Pkt ID entry hata di','#6b7280');
   };
 }
+// Camera ek hi label ko 1 sec me 2-3 baar detect kar leta hai. Pehle "already scanned" check DB query se PEHLE hota tha
+// aur list me entry query ke BAAD judti thi — isliye dono detection pass ho jaate the. Ab:
+//  1) same input (ya wahi AWB) jab tak process ho raha hai tab tak dobara nahi chalta
+//  2) same input ke baad 4 sec cooldown (camera re-detect ko ignore karta hai)
+const _rtoInflight=new Set(),_rtoRecent={},_rtoAwbLock={};
 async function rtoDoLookup(rawInput){
+  const k=String(rawInput||'').trim().toUpperCase().replace(/\s+/g,'');
+  if(!k||k.length<4)return;
+  if(_rtoInflight.has(k))return;
+  if(_rtoRecent[k]&&Date.now()-_rtoRecent[k]<4000)return;
+  _rtoInflight.add(k);
+  try{await _rtoDoLookupInner(rawInput);}
+  finally{_rtoInflight.delete(k);_rtoRecent[k]=Date.now();}
+}
+async function _rtoDoLookupInner(rawInput){
   let input=String(rawInput||'').trim().toUpperCase().replace(/\s+/g,'');
   if(!input||input.length<4)return;
   const inp=document.getElementById('rtoManualInput');if(inp)inp.value='';
@@ -12044,6 +12058,9 @@ async function rtoDoLookup(rawInput){
     toast('⚠️ Already scanned: '+awb,'#f59e0b');
     return;
   }
+  // Doosra input (jaise AWB QR + order-id barcode) usi label ka jab ek saath aaye to silently ignore
+  if(_rtoAwbLock[awb]&&Date.now()-_rtoAwbLock[awb]<8000)return;
+  _rtoAwbLock[awb]=Date.now();
   if(!orderId){
     try{
       const r=await sbReq('GET','orders',null,'awb=eq.'+encodeURIComponent(awb)+'&select=awb,order_id,sku,courier,product_name&limit=1');
@@ -12061,6 +12078,7 @@ async function rtoDoLookup(rawInput){
   if(found)rtoFoundTotal++;else rtoMissTotal++;
   const entry={awb,orderId,sku,courier,packetId,orderDate,productName,ts:Date.now(),date:todayStr};
   rtoList.unshift(entry);
+  delete _rtoAwbLock[awb];
   localStorage.setItem('_rtoListDate',todayStr);
   rtoRenderList();
   if(found){
@@ -12348,24 +12366,103 @@ async function _rcOcr(canvas){
   const r=await _rcWorker.recognize(canvas);
   return (r&&r.data&&r.data.text)||'';
 }
+// Grayscale + auto-levels (1%-99%). Pehle ctx.filter use hota tha jo iPhone/Safari me chalta hi nahi — to wahan koi preprocessing nahi hoti thi.
+function _rcPrep(src,w,h){
+  const k=Math.min(2,2200/Math.max(w,h)),c=document.createElement('canvas');
+  c.width=Math.round(w*k);c.height=Math.round(h*k);
+  const g=c.getContext('2d',{willReadFrequently:true});
+  g.drawImage(src,0,0,c.width,c.height);
+  try{
+    const im=g.getImageData(0,0,c.width,c.height),d=im.data,n=d.length/4,hist=new Uint32Array(256);
+    for(let i=0;i<d.length;i+=4){const y=(d[i]*299+d[i+1]*587+d[i+2]*114)/1000|0;d[i]=y;hist[y]++;}
+    let lo=0,hi=255,cum=0;
+    for(let v=0;v<256;v++){cum+=hist[v];if(cum>=n*.01){lo=v;break;}}
+    cum=0;for(let v=255;v>=0;v--){cum+=hist[v];if(cum>=n*.01){hi=v;break;}}
+    if(hi-lo<20){lo=0;hi=255;}
+    const sc=255/(hi-lo);
+    for(let i=0;i<d.length;i+=4){let y=(d[i]-lo)*sc;y=y<0?0:y>255?255:y;d[i]=d[i+1]=d[i+2]=y;}
+    g.putImageData(im,0,0);
+  }catch(e){}
+  return c;
+}
+// Naye codes textarea me jodo + live chips dikhao. Return: naye codes ki list
+let _rcShown=[];
+function _rcAddCodes(codes){
+  const ta=document.getElementById('rcText'),have=new Set(_rbParse(ta.value).list);
+  const fresh=codes.filter(x=>!have.has(x));
+  if(!fresh.length)return fresh;
+  ta.value=(ta.value.trim()?ta.value.trim()+'\n':'')+fresh.join('\n');
+  rbCamCount();
+  _rcShown=fresh.concat(_rcShown).slice(0,4);
+  const ch=document.getElementById('rcChips');
+  if(ch)ch.innerHTML='<div style="background:#16a34a;color:#fff;border-radius:20px;padding:4px 10px;font-size:11px;font-weight:900;align-self:flex-end">'+_rbParse(ta.value).list.length+' mile</div>'
+    +_rcShown.map(x=>'<div style="background:rgba(0,0,0,.62);color:#86efac;border:1px solid #22c55e;border-radius:8px;padding:3px 8px;font-family:\'Fira Code\',monospace;font-size:11px;font-weight:700">'+_rbEsc(x)+'</div>').join('');
+  if(navigator.vibrate)navigator.vibrate(40);
+  return fresh;
+}
 async function _rcRun(src,w,h,tag){
   if(_rcBusy){toast('⏳ Pehli photo ka text padh raha hu — thoda ruko','#f59e0b');return;}
   _rcBusy=true;_rcSt('⏳ Text padh raha hu'+(tag||'')+'... (pehli baar 10-15 sec lag sakte hain)');
   try{
-    const k=Math.min(2,2000/Math.max(w,h)),c=document.createElement('canvas');
-    c.width=Math.round(w*k);c.height=Math.round(h*k);
-    const g=c.getContext('2d');try{g.filter='grayscale(1) contrast(1.5)';}catch(e){}
-    g.drawImage(src,0,0,c.width,c.height);
-    const codes=_rcCodes(await _rcOcr(c),document.getElementById('rcRaw').checked);
-    const ta=document.getElementById('rcText'),have=new Set(_rbParse(ta.value).list);
-    const fresh=codes.filter(x=>!have.has(x));
-    ta.value=(ta.value.trim()?ta.value.trim()+'\n':'')+fresh.join('\n');
-    rbCamCount();
-    if(fresh.length){_rcSt('✅ '+fresh.length+' naya code mila'+(tag||''),'#86efac');if(navigator.vibrate)navigator.vibrate(60);}
-    else _rcSt('⚠️ Naya AWB nahi mila — label seedha, roshni mein, paas se dobara lo (ya "Filter off" karo)','#fcd34d');
+    const c=_rcPrep(src,w,h),raw=document.getElementById('rcRaw').checked;
+    let codes=_rcCodes(await _rcOcr(c),raw);
+    codes=codes.concat(await _rcBarcodes(src,raw)); // barcode bhi padh lo (OCR se zyada accurate)
+    const fresh=_rcAddCodes(codes);
+    if(fresh.length)_rcSt('✅ '+fresh.length+' naya code mila'+(tag||''),'#86efac');
+    else _rcSt('⚠️ Naya AWB nahi mila — label seedha, roshni mein, paas se dobara lo (ya \"Filter off\" karo)','#fcd34d');
   }catch(e){
     _rcSt('❌ OCR fail: '+(e.message||e)+' — internet check karo','#fca5a5');
   }finally{_rcBusy=false;}
+}
+// ── Barcode / QR (BarcodeDetector): ek frame me kai codes ek saath, aur OCR se kai guna fast + accurate ──
+let _rcBD=null;
+async function _rcBarcodes(src,raw){
+  try{
+    if(_rcBD===null){
+      if(!('BarcodeDetector' in window))_rcBD=false;
+      else{
+        const want=['code_128','code_39','code_93','codabar','ean_13','ean_8','itf','upc_a','upc_e','qr_code','data_matrix','pdf417'];
+        let f=want;try{const sup=await BarcodeDetector.getSupportedFormats();f=want.filter(x=>sup.indexOf(x)!==-1);}catch(e){}
+        _rcBD=new BarcodeDetector(f.length?{formats:f}:undefined);
+      }
+    }
+    if(!_rcBD)return [];
+    const bc=await _rcBD.detect(src),out=[];
+    bc.forEach(b=>{_rcCodes(b.rawValue,raw).forEach(x=>out.push(x));});
+    return out;
+  }catch(e){return [];}
+}
+// ── LIVE AUTO SCAN (Google Lens jaisa): camera on rahe, label dikhao, codes apne aap list me aate rahenge ──
+let _rcAuto=true,_rcLoopOn=false,_rcLastOcr=0;
+function rbCamAutoToggle(cb){
+  _rcAuto=!!cb.checked;
+  if(_rcAuto){_rcLoop();}
+  else{_rcLoopOn=false;_rcSt('Auto scan band — "📸 Photo Lo" se scan karo');}
+}
+async function _rcLoop(){
+  if(_rcLoopOn)return;
+  _rcLoopOn=true;
+  const v=document.getElementById('rcVideo'),modal=document.getElementById('rcModal');
+  _rcSt('🔴 Live scan chal raha hai — label ko camera ke saamne seedha rakho','#86efac');
+  while(_rcLoopOn&&_rcAuto&&_rcStream&&modal.style.display!=='none'){
+    try{
+      if(v.videoWidth&&v.readyState>=2&&!_rcBusy){
+        const raw=document.getElementById('rcRaw').checked;
+        // 1) Barcode — har ~0.3 sec, ek frame me jitne bhi hon
+        _rcAddCodes(await _rcBarcodes(v,raw));
+        // 2) OCR — har ~2 sec (bhaari kaam, isliye kam baar)
+        if(Date.now()-_rcLastOcr>2000&&!_rcBusy){
+          _rcBusy=true;_rcLastOcr=Date.now();
+          try{
+            const c=_rcPrep(v,v.videoWidth,v.videoHeight);
+            _rcAddCodes(_rcCodes(await _rcOcr(c),raw));
+          }finally{_rcBusy=false;}
+        }
+      }
+    }catch(e){}
+    await new Promise(r=>setTimeout(r,300));
+  }
+  _rcLoopOn=false;
 }
 function _rcLoad(f){return new Promise((ok,no)=>{const u=URL.createObjectURL(f),i=new Image();i.onload=()=>{URL.revokeObjectURL(u);ok(i);};i.onerror=()=>{URL.revokeObjectURL(u);no(new Error('Photo khul nahi payi'));};i.src=u;});}
 async function rbCamFiles(inp){
@@ -12392,11 +12489,15 @@ async function rbCamOpen(){
     _rcStream=s;
     const v=document.getElementById('rcVideo');v.muted=true;v.setAttribute('playsinline','');v.srcObject=s;
     await v.play().catch(()=>{});
+    const ac=document.getElementById('rcAuto');if(ac)ac.checked=_rcAuto;
+    _rcShown=[];const ch=document.getElementById('rcChips');if(ch)ch.innerHTML='';
+    if(_rcAuto)_rcLoop();
   }catch(e){
     msg.textContent='📵 Live camera nahi chali (permission block ya file content:// se khuli hai). Neeche 🖼 Gallery dabao — wahan se Camera ya photo choose karo, OCR wahi ho jayega.';
   }
 }
 function rbCamClose(){
+  _rcLoopOn=false;
   if(_rcStream){_rcStream.getTracks().forEach(t=>t.stop());_rcStream=null;}
   const v=document.getElementById('rcVideo');if(v)v.srcObject=null;
   if(_rcWorker){try{_rcWorker.terminate();}catch(e){}_rcWorker=null;}
@@ -17461,12 +17562,13 @@ function siConfirmCancel(){
     <button onclick="rbCamClose()" style="background:rgba(255,255,255,.1);border:none;color:#fff;font-size:17px;font-weight:800;width:36px;height:36px;border-radius:10px;cursor:pointer">←</button>
     <div style="flex:1">
       <div style="font-size:15px;font-weight:900;color:#fff">📷 AWB Scan (Text OCR)</div>
-      <div style="font-size:10px;font-weight:600;color:#9ca3af">Label ki photo lo — AWB text apne aap nikal jayega</div>
+      <div style="font-size:10px;font-weight:600;color:#9ca3af">Label camera ke saamne rakho — AWB apne aap list me aate jayenge</div>
     </div>
   </div>
   <div style="position:relative;flex:1;min-height:0;background:#000;display:flex;align-items:center;justify-content:center">
     <video id="rcVideo" playsinline muted style="max-width:100%;max-height:100%"></video>
     <div id="rcMsg" style="position:absolute;left:0;right:0;padding:20px;text-align:center;color:#e5e7eb;font-size:12px;font-weight:700"></div>
+    <div id="rcChips" style="position:absolute;top:8px;right:8px;display:flex;flex-direction:column;gap:4px;pointer-events:none;max-width:70%"></div>
   </div>
   <div style="background:#12121f;padding:10px 14px 14px;flex-shrink:0">
     <div id="rcStatus" style="min-height:16px;margin-bottom:6px;font-size:12px;font-weight:700;text-align:center;color:#c4b5fd"></div>
@@ -17477,7 +17579,8 @@ function siConfirmCancel(){
     <input type="file" id="rcFile" accept="image/*" multiple onchange="rbCamFiles(this)" style="display:none">
     <textarea id="rcText" oninput="rbCamCount()" placeholder="Nikle hue AWB yahan aayenge (har line mein ek) — galti ho to yahin edit kar lo" style="width:100%;height:88px;box-sizing:border-box;padding:9px 11px;border:2px solid #4c4a6b;border-radius:12px;background:#1a1a2e;color:#fff;font-family:'Fira Code',monospace;font-size:12px;font-weight:600;outline:none;resize:none"></textarea>
     <div style="display:flex;align-items:center;gap:8px;margin-top:8px">
-      <label style="flex:1;font-size:10px;font-weight:700;color:#9ca3af;display:flex;align-items:center;gap:5px"><input type="checkbox" id="rcRaw"> Filter off (sab text lao)</label>
+      <div style="flex:1;display:flex;flex-direction:column;gap:4px"><label style="font-size:10px;font-weight:800;color:#86efac;display:flex;align-items:center;gap:5px"><input type="checkbox" id="rcAuto" checked onchange="rbCamAutoToggle(this)"> 🔴 Live auto scan</label>
+      <label style="font-size:10px;font-weight:700;color:#9ca3af;display:flex;align-items:center;gap:5px"><input type="checkbox" id="rcRaw"> Filter off (sab text lao)</label></div>
       <button onclick="rbCamClear()" style="padding:11px 13px;border:none;border-radius:11px;background:rgba(255,255,255,.1);color:#fca5a5;font-size:12px;font-weight:800;cursor:pointer">🗑</button>
       <button id="rcAddBtn" onclick="rbCamAdd()" style="padding:11px 16px;border:none;border-radius:11px;background:linear-gradient(135deg,#16a34a,#15803d);color:#fff;font-size:13px;font-weight:900;cursor:pointer;font-family:'Outfit',sans-serif">✅ List me daalo</button>
     </div>
