@@ -68,6 +68,7 @@ window._LIB_URLS = {
   pdflib:  'https://cdnjs.cloudflare.com/ajax/libs/pdf-lib/1.17.1/pdf-lib.min.js',
   jsqr:    'https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.min.js',
   zxing:   'https://cdn.jsdelivr.net/npm/@zxing/library@0.21.3/umd/index.min.js', // 1D barcode fallback (BarcodeDetector na ho tab)
+  qrgen:   'https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/qrcode.js', // Bulk Pkt ID PDF: AWB / Pkt ID ke QR code banane ke liye
   tesseract: 'https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js'   // Amazon label image se invoice number padhne ke liye (OCR)
 };
 function _ensureLib(name){
@@ -1472,6 +1473,7 @@ body.dark .sp-inf2d{box-shadow:0 6px 32px rgba(0,0,0,.4);}
     <div style="background:#12121f;padding:14px 14px 12px">
       <div class="scan-btns" style="margin-bottom:10px">
         <button id="rtoScanBtn" class="scan-btn primary" onclick="rtoStartScan()" style="background:#1E88E5;color:#1a1a2e;font-weight:900">📷 Camera Scan</button>
+        <button id="rtoBulkBtn" class="scan-btn ghost" onclick="rtoBulkOpen()" style="font-weight:900">📋 Bulk AWB → Pkt ID</button>
       </div>
       <div id="rtoScanDateBadge" style="display:none;margin-bottom:10px;padding:8px 12px;background:rgba(34,197,94,.12);border:1.5px solid rgba(74,222,128,.4);border-radius:10px;font-size:11px;text-align:center"></div>
       <div class="scanner-wrap" id="rtoScannerWrap">
@@ -12059,6 +12061,230 @@ async function rtoStartScan(){
 function rtoStopScan(){if(rtoScanner){rtoScanner.stop();rtoScanner=null;}document.getElementById('rtoScannerWrap').style.display='none';document.getElementById('rtoScanBtn').style.display='';}
 function rtoToggleManual(){const w=document.getElementById('rtoManualWrap');const show=w.style.display!=='block';w.style.display=show?'block':'none';if(show)document.getElementById('rtoManualInput').focus();}
 function rtoManualLookup(){const val=document.getElementById('rtoManualInput').value.trim();if(val)rtoDoLookup(val);} // AWB ya Order ID dono handle hote hain rtoDoLookup mein
+
+// ══════════ BULK PKT ID — saare AWB / Order ID ek saath paste karo → Pkt ID + QR PDF ══════════
+// Single scan (rtoDoLookup) jaisa hi logic: orders (awb → order_id) → dispatch (order_id → packet_id),
+// bas yahan chunk mein `in.(...)` query se sab ek baar mein aata hai. Scan list (rtoList) ko touch nahi karta.
+let _rbResults=[],_rbBusy=false;
+function _rbEsc(s){return String(s==null?'':s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));}
+function _rbAscii(s){return String(s==null?'':s).replace(/[^\x20-\x7E]/g,'?');}
+function _rbParse(raw){
+  const seen=new Set(),list=[];let dup=0;
+  String(raw||'').toUpperCase().split(/[\s,;|]+/).forEach(t=>{
+    t=t.replace(/^["'`]+|["'`]+$/g,'');
+    if(t.length<4)return;
+    if(seen.has(t)){dup++;return;}
+    seen.add(t);list.push(t);
+  });
+  return {list,dup};
+}
+function _rbInList(vals){return 'in.('+vals.map(v=>'"'+String(v).replace(/["\\]/g,'')+'"').join(',')+')';}
+async function _rbFetchIn(table,col,vals,select){
+  const CH=60,chunks=[],out=[];
+  for(let i=0;i<vals.length;i+=CH)chunks.push(vals.slice(i,i+CH));
+  let next=0;
+  const worker=async()=>{
+    while(next<chunks.length){
+      const part=chunks[next++];
+      const q=col+'='+encodeURIComponent(_rbInList(part))+'&select='+select+'&limit=5000';
+      let rows=await sbReq('GET',table,null,q);
+      if(rows===null)rows=await sbReq('GET',table,null,q); // ek baar retry
+      if(rows===null)throw new Error('Cloud query fail ('+table+')');
+      for(const r of rows)out.push(r);
+    }
+  };
+  await Promise.all([worker(),worker(),worker()]);
+  return out;
+}
+async function _rbLookup(list,onStatus){
+  const st=onStatus||function(){};
+  const oSel='awb,order_id,sku,courier,product_name';
+  const byAwb=new Map(),byOid=new Map();
+  st('1/3 · Orders mein AWB match ho rahe hain...');
+  (await _rbFetchIn('orders','awb',list,oSel)).forEach(o=>{const k=String(o.awb||'').toUpperCase();if(k&&!byAwb.has(k))byAwb.set(k,o);});
+  const rest=list.filter(t=>!byAwb.has(t));
+  if(rest.length){
+    st('2/3 · Baaki ko Order ID maan ke dhundh raha hu...');
+    (await _rbFetchIn('orders','order_id',rest,oSel)).forEach(o=>{const k=String(o.order_id||'').toUpperCase();if(k&&!byOid.has(k))byOid.set(k,o);});
+  }
+  const oids=new Set();
+  list.forEach(t=>{const o=byAwb.get(t)||byOid.get(t);const id=o?String(o.order_id||''):t;if(id)oids.add(id);});
+  st('3/3 · Dispatch sheet se Pkt ID nikal raha hu...');
+  const byDisp=new Map();
+  (await _rbFetchIn('dispatch','order_id',[...oids],'order_id,packet_id,order_date')).forEach(d=>{
+    const k=String(d.order_id||'').toUpperCase(),p=String(d.packet_id||'').trim();
+    if(!k||!p)return;
+    const a=byDisp.get(k)||[];if(!a.includes(p))a.push(p);byDisp.set(k,a);
+  });
+  return list.map(t=>{
+    const o=byAwb.get(t)||byOid.get(t)||null;
+    const orderId=o?String(o.order_id||''):t;
+    const pk=byDisp.get(orderId.toUpperCase())||[];
+    return {
+      input:t,
+      awb:o?(String(o.awb||'').toUpperCase()||t):t,
+      orderId:(o||pk.length)?orderId:'',
+      sku:o?(o.sku||''):'',
+      courier:o?(o.courier||''):'',
+      productName:o?(o.product_name||''):'',
+      packetIds:pk,
+      status:pk.length?'found':(o?'nopkt':'missing')
+    };
+  });
+}
+// Text → QR (PNG bytes). qrcode-generator se modules nikal ke canvas pe draw karte hain (quiet zone 4 module).
+function _rbQrPng(text){
+  const qr=qrcode(0,'M');qr.addData(String(text));qr.make();
+  const n=qr.getModuleCount(),S=8,M=4,dim=(n+2*M)*S;
+  const c=document.createElement('canvas');c.width=c.height=dim;
+  const g=c.getContext('2d');g.fillStyle='#ffffff';g.fillRect(0,0,dim,dim);g.fillStyle='#000000';
+  for(let r=0;r<n;r++)for(let k=0;k<n;k++)if(qr.isDark(r,k))g.fillRect((k+M)*S,(r+M)*S,S,S);
+  const bin=atob(c.toDataURL('image/png').split(',')[1]),u=new Uint8Array(bin.length);
+  for(let i=0;i<bin.length;i++)u[i]=bin.charCodeAt(i);
+  return u;
+}
+async function _rbBuildPdf(results,onProgress){
+  await _ensureLib('pdflib');await _ensureLib('qrgen');
+  const PD=window.PDFDoc||(window.PDFLib&&PDFLib.PDFDocument);
+  if(!PD)throw new Error('pdf-lib load nahi hua');
+  const rgb=PDFLib.rgb,doc=await PD.create();
+  const fB=await doc.embedFont(PDFLib.StandardFonts.HelveticaBold),fR=await doc.embedFont(PDFLib.StandardFonts.Helvetica);
+  // Ek AWB ke ek se zyada Pkt ID ho sakte hain → har Pkt ID ka alag card (AWB QR repeat hota hai)
+  const cards=[];
+  results.forEach(r=>{
+    if(r.packetIds.length)r.packetIds.forEach((p,i)=>cards.push({awb:r.awb,pid:p,status:'found',extra:r.packetIds.length>1?(i+1)+'/'+r.packetIds.length:''}));
+    else cards.push({awb:r.awb,pid:'',status:r.status,extra:''});
+  });
+  const PW=595.28,PH=841.89,MX=24,TOP=34,BOT=22,GAP=8,COLS=2,ROWS=5,PER=COLS*ROWS;
+  const cw=(PW-2*MX-GAP*(COLS-1))/COLS,ch=(PH-TOP-BOT-GAP*(ROWS-1))/ROWS,qs=106;
+  const imgCache=new Map();
+  const getImg=async t=>{
+    if(imgCache.has(t))return imgCache.get(t);
+    let im=null;try{im=await doc.embedPng(_rbQrPng(t));}catch(e){}
+    imgCache.set(t,im);return im;
+  };
+  const ctext=(pg,txt,cx,y,font,size,color)=>pg.drawText(txt,{x:cx-font.widthOfTextAtSize(txt,size)/2,y,size,font,color});
+  const capt=(pg,txt,cx,y,maxW)=>{
+    txt=_rbAscii(txt);let s=9;
+    while(s>5.5&&fB.widthOfTextAtSize(txt,s)>maxW)s-=.5;
+    if(fB.widthOfTextAtSize(txt,s)<=maxW){ctext(pg,txt,cx,y,fB,s,rgb(0,0,0));return;}
+    const h=Math.ceil(txt.length/2); // bahut lamba ID — 2 line mein
+    ctext(pg,txt.slice(0,h),cx,y+4,fB,6.5,rgb(0,0,0));ctext(pg,txt.slice(h),cx,y-4,fB,6.5,rgb(0,0,0));
+  };
+  let pg=null;
+  for(let i=0;i<cards.length;i++){
+    const c=cards[i],slot=i%PER;
+    if(slot===0)pg=doc.addPage([PW,PH]);
+    const col=slot%COLS,row=Math.floor(slot/COLS);
+    const x=MX+col*(cw+GAP),yTop=PH-TOP-row*(ch+GAP);
+    pg.drawRectangle({x,y:yTop-ch,width:cw,height:ch,borderColor:rgb(.72,.72,.78),borderWidth:.7});
+    pg.drawLine({start:{x:x+cw/2,y:yTop-8},end:{x:x+cw/2,y:yTop-ch+8},thickness:.5,color:rgb(.86,.86,.9)});
+    pg.drawText('#'+(i+1),{x:x+5,y:yTop-10,size:6.5,font:fR,color:rgb(.55,.55,.6)});
+    const cxL=x+cw/4,cxR=x+cw*3/4,qy=yTop-16-qs,capW=cw/2-10;
+    ctext(pg,'AWB',cxL,yTop-12,fB,8,rgb(.1,.3,.7));
+    ctext(pg,'PKT ID'+(c.extra?' ('+c.extra+')':''),cxR,yTop-12,fB,8,rgb(.08,.5,.25));
+    const ia=await getImg(c.awb);
+    if(ia)pg.drawImage(ia,{x:cxL-qs/2,y:qy,width:qs,height:qs});
+    capt(pg,c.awb,cxL,qy-10,capW);
+    if(c.pid){
+      const ip=await getImg(c.pid);
+      if(ip)pg.drawImage(ip,{x:cxR-qs/2,y:qy,width:qs,height:qs});
+      capt(pg,c.pid,cxR,qy-10,capW);
+    }else{
+      ctext(pg,c.status==='nopkt'?'PKT ID nahi mila':'Order nahi mila',cxR,qy+qs/2,fB,9,rgb(.8,.1,.1));
+    }
+    if(i%10===9){if(onProgress)onProgress(i+1,cards.length);await new Promise(r=>setTimeout(r,0));}
+  }
+  const pages=doc.getPages(),stamp=(typeof getTodayStr==='function')?getTodayStr():'';
+  pages.forEach((p,k)=>p.drawText('Pkt ID QR Sheet  |  '+stamp+'  |  Page '+(k+1)+'/'+pages.length+'  |  '+cards.length+' cards',{x:MX,y:PH-22,size:7.5,font:fR,color:rgb(.5,.5,.55)}));
+  return await doc.save();
+}
+function rtoBulkOpen(){
+  const m=document.getElementById('rbModal');if(!m)return;
+  m.style.display='flex';rtoBulkCount();
+  setTimeout(()=>{try{document.getElementById('rbInput').focus();}catch(e){}},60);
+}
+function rtoBulkClose(){const m=document.getElementById('rbModal');if(m)m.style.display='none';}
+function rtoBulkCount(){
+  const {list,dup}=_rbParse(document.getElementById('rbInput').value);
+  document.getElementById('rbCount').textContent=list.length+' unique AWB / Order ID'+(dup?'  ·  '+dup+' duplicate hata diye':'');
+}
+function rtoBulkClear(){
+  document.getElementById('rbInput').value='';
+  _rbResults=[];
+  document.getElementById('rbResults').style.display='none';
+  document.getElementById('rbStatus').style.display='none';
+  rtoBulkCount();
+}
+function _rbStatus(msg,color){
+  const el=document.getElementById('rbStatus');
+  el.style.display=msg?'block':'none';el.style.color=color||'#6d28d9';el.textContent=msg||'';
+}
+function _rbRender(){
+  const R=_rbResults;
+  const found=R.filter(r=>r.status==='found').length,nopkt=R.filter(r=>r.status==='nopkt').length,miss=R.filter(r=>r.status==='missing').length;
+  const chip=(t,bg,fg)=>'<span style="background:'+bg+';color:'+fg+';border-radius:20px;padding:5px 11px;font-size:11px;font-weight:800">'+t+'</span>';
+  document.getElementById('rbChips').innerHTML=
+    chip('Total '+R.length,'#ede9fe','#5b21b6')+chip('✅ Pkt ID mila '+found,'#dcfce7','#166534')+
+    (nopkt?chip('⚠️ Pkt ID nahi '+nopkt,'#fef3c7','#92400e'):'')+(miss?chip('❌ Order nahi mila '+miss,'#fee2e2','#991b1b'):'');
+  document.getElementById('rbTbody').innerHTML=R.map((r,i)=>{
+    const pid=r.packetIds.length
+      ?r.packetIds.map(p=>'<div style="background:#dcfce7;color:#166534;border-radius:5px;padding:2px 7px;font-weight:900;font-size:10.5px;display:inline-block;margin:1px 0;word-break:break-all">'+_rbEsc(p)+'</div>').join('<br>')
+      :'<span style="color:'+(r.status==='nopkt'?'#d97706':'#dc2626')+';font-size:10.5px;font-weight:800">'+(r.status==='nopkt'?'⚠️ Pkt ID nahi':'❌ Order nahi mila')+'</span>';
+    return '<tr style="border-bottom:1px solid #f3f0ff;'+(i%2?'background:#faf9ff':'')+'">'
+      +'<td style="padding:7px 8px;font-size:10px;color:#9ca3af;font-weight:700">'+(i+1)+'</td>'
+      +'<td style="padding:7px 8px;font-family:\'Fira Code\',monospace;font-size:10px;font-weight:700;color:#d97706;word-break:break-all">'+_rbEsc(r.awb)+'</td>'
+      +'<td style="padding:7px 8px;font-family:\'Fira Code\',monospace">'+pid+'</td>'
+      +'<td style="padding:7px 8px;font-size:10px;font-weight:600;color:#6b7280;word-break:break-all">'+_rbEsc(r.orderId||'—')+'</td></tr>';
+  }).join('');
+  document.getElementById('rbResults').style.display='block';
+}
+async function rtoBulkRun(){
+  if(_rbBusy)return;
+  if(!SUPABASE_ENABLED){toast('⚠️ Cloud (Supabase) off hai — Pkt ID scanner sirf cloud-only mode mein chalta hai','#dc2626',4000);return;}
+  const {list}=_rbParse(document.getElementById('rbInput').value);
+  if(!list.length){toast('⚠️ Pehle AWB / Order ID paste karo','#f59e0b');return;}
+  _rbBusy=true;
+  const btn=document.getElementById('rbRunBtn');btn.disabled=true;btn.style.opacity='.6';btn.textContent='⏳ Dhund raha hu...';
+  document.getElementById('rbResults').style.display='none';
+  try{
+    _rbResults=await _rbLookup(list,m=>_rbStatus(m));
+    _rbStatus('');
+    _rbRender();
+    const f=_rbResults.filter(r=>r.status==='found').length;
+    toast('✅ '+f+'/'+_rbResults.length+' ka Pkt ID mil gaya',f===_rbResults.length?'#15803d':'#7c3aed',3000);
+    if(navigator.vibrate)navigator.vibrate([60,30,60]);
+  }catch(e){
+    _rbStatus('❌ '+(e.message||e)+' — internet check karke dobara try karo','#dc2626');
+  }finally{
+    _rbBusy=false;btn.disabled=false;btn.style.opacity='1';btn.textContent='🔍 Pkt ID Nikalo';
+  }
+}
+async function rtoBulkDownloadPdf(){
+  if(!_rbResults.length){toast('⚠️ Pehle Pkt ID nikalo','#f59e0b');return;}
+  if(_rbBusy)return;
+  _rbBusy=true;
+  const btn=document.getElementById('rbPdfBtn'),old=btn.textContent;btn.disabled=true;btn.style.opacity='.6';btn.textContent='⏳ PDF ban rahi hai...';
+  try{
+    const bytes=await _rbBuildPdf(_rbResults,(i,n)=>{btn.textContent='⏳ PDF ban rahi hai '+i+'/'+n;});
+    const url=URL.createObjectURL(new Blob([bytes],{type:'application/pdf'}));
+    const a=document.createElement('a');a.href=url;a.download='PktID_QR_'+getTodayStr()+'.pdf';
+    document.body.appendChild(a);a.click();a.remove();
+    setTimeout(()=>URL.revokeObjectURL(url),60000);
+    toast('📥 QR PDF download ho gayi','#059669');
+  }catch(e){
+    toast('❌ PDF fail: '+(e.message||e),'#dc2626',4000);
+  }finally{
+    _rbBusy=false;btn.disabled=false;btn.style.opacity='1';btn.textContent=old;
+  }
+}
+function rtoBulkCopy(){
+  if(!_rbResults.length)return;
+  const txt=_rbResults.map(r=>r.awb+'\t'+r.packetIds.join(', ')).join('\n');
+  const done=()=>toast('📋 Copy ho gaya (AWB ⇥ Pkt ID) — Excel/Sheet mein paste karo','#059669');
+  const fb=()=>{const t=document.createElement('textarea');t.value=txt;t.style.cssText='position:fixed;opacity:0';document.body.appendChild(t);t.select();try{document.execCommand('copy');done();}catch(e){toast('❌ Copy nahi hua','#dc2626');}t.remove();};
+  if(navigator.clipboard&&navigator.clipboard.writeText)navigator.clipboard.writeText(txt).then(done).catch(fb);else fb();
+}
 let _repGenerating=false;let _repRunId=0;async function repUpdateSessionCounts(){
   // No-op: repSessionDisp/repSessionCancel/repSessionNet elements don't exist anywhere in the HTML,
   // so this function's output was never visible. It used to fetch the full orders+cancels tables
@@ -17095,6 +17321,41 @@ function siConfirmCancel(){
     <div style="display:flex;gap:8px">
       <button onclick="siMonthModalCancel()" style="flex:1;padding:10px;background:#f3f4f6;border:none;border-radius:9px;color:#6b7280;font-family:'Outfit',sans-serif;font-size:12px;font-weight:800;cursor:pointer">Cancel</button>
       <button onclick="siMonthModalConfirm()" style="flex:2;padding:10px;background:linear-gradient(135deg,#059669,#047857);border:none;border-radius:9px;color:#fff;font-family:'Outfit',sans-serif;font-size:12px;font-weight:800;cursor:pointer">⬇️ Download</button>
+    </div>
+  </div>
+</div>
+
+<!-- ── Bulk Pkt ID: AWB / Order ID paste karo → Pkt ID + QR PDF ── -->
+<div id="rbModal" style="display:none;position:fixed;inset:0;z-index:10020;background:#f8f7ff;flex-direction:column;font-family:'Outfit','DM Sans',sans-serif">
+  <div style="background:#12121f;padding:12px 14px;display:flex;align-items:center;gap:10px;flex-shrink:0">
+    <button onclick="rtoBulkClose()" style="background:rgba(255,255,255,.1);border:none;color:#fff;font-size:17px;font-weight:800;width:36px;height:36px;border-radius:10px;cursor:pointer">←</button>
+    <div style="flex:1">
+      <div style="font-size:15px;font-weight:900;color:#fff">📋 Bulk Pkt ID</div>
+      <div style="font-size:10px;font-weight:600;color:#9ca3af">Saare AWB / Order ID ek saath paste karo</div>
+    </div>
+  </div>
+  <div style="flex:1;overflow-y:auto;-webkit-overflow-scrolling:touch;padding:12px 14px 80px">
+    <textarea id="rbInput" oninput="rtoBulkCount()" placeholder="Yahan AWB paste karo — har line mein ek, ya space / comma se alag.&#10;(Order ID bhi chalega)&#10;&#10;FMPP1234567890&#10;FMPP1234567891&#10;..." style="width:100%;min-height:150px;box-sizing:border-box;padding:11px 12px;border:2px solid #ddd6fe;border-radius:12px;font-family:'Fira Code',monospace;font-size:12px;font-weight:600;color:#1a1a2e;outline:none;resize:vertical;background:#fff"></textarea>
+    <div style="display:flex;align-items:center;justify-content:space-between;margin:6px 2px 10px">
+      <span id="rbCount" style="font-size:11px;font-weight:700;color:#6b7280">0 unique AWB / Order ID</span>
+      <button onclick="rtoBulkClear()" style="background:none;border:none;color:#dc2626;font-size:11px;font-weight:800;cursor:pointer;font-family:'Outfit',sans-serif">🗑 Clear</button>
+    </div>
+    <button id="rbRunBtn" onclick="rtoBulkRun()" style="width:100%;padding:14px;border:none;border-radius:12px;background:linear-gradient(135deg,#7c3aed,#6d28d9);color:#fff;font-size:14px;font-weight:900;cursor:pointer;font-family:'Outfit',sans-serif;box-shadow:0 4px 14px rgba(124,58,237,.35)">🔍 Pkt ID Nikalo</button>
+    <div id="rbStatus" style="display:none;margin-top:10px;font-size:12px;font-weight:700;text-align:center"></div>
+    <div id="rbResults" style="display:none;margin-top:14px">
+      <div id="rbChips" style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px"></div>
+      <div style="display:grid;grid-template-columns:2fr 1fr;gap:8px;margin-bottom:12px">
+        <button id="rbPdfBtn" onclick="rtoBulkDownloadPdf()" style="padding:13px 8px;border:none;border-radius:12px;background:linear-gradient(135deg,#16a34a,#15803d);color:#fff;font-size:13px;font-weight:900;cursor:pointer;font-family:'Outfit',sans-serif">📄 QR PDF Download</button>
+        <button onclick="rtoBulkCopy()" style="padding:13px 8px;border:2px solid #ddd6fe;border-radius:12px;background:#fff;color:#6d28d9;font-size:13px;font-weight:900;cursor:pointer;font-family:'Outfit',sans-serif">📋 Copy</button>
+      </div>
+      <div style="background:#fff;border:1.5px solid #e9e4ff;border-radius:12px;overflow:hidden">
+        <div style="overflow-x:auto">
+          <table style="width:100%;border-collapse:collapse">
+            <thead><tr style="background:#f5f3ff"><th style="padding:8px;font-size:9px;font-weight:800;color:#7c3aed;text-align:left">#</th><th style="padding:8px;font-size:9px;font-weight:800;color:#7c3aed;text-align:left;text-transform:uppercase">AWB</th><th style="padding:8px;font-size:9px;font-weight:800;color:#7c3aed;text-align:left;text-transform:uppercase">Pkt ID</th><th style="padding:8px;font-size:9px;font-weight:800;color:#7c3aed;text-align:left;text-transform:uppercase">Order ID</th></tr></thead>
+            <tbody id="rbTbody"></tbody>
+          </table>
+        </div>
+      </div>
     </div>
   </div>
 </div>
