@@ -1286,6 +1286,7 @@ body.dark .sp-inf2d{box-shadow:0 6px 32px rgba(0,0,0,.4);}
         <a class="btn-dl c-amazon"   id="ldAm"     download="Amazon.pdf"            style="display:none;flex:1;min-width:130px;justify-content:center">🔶 Amazon</a>
       </div>
 
+      <a id="lQtyPdf" class="btn-dl" style="display:none;justify-content:center;padding:13px;font-size:13px;background:#ea580c;color:#fff;font-weight:900" download="QTY_1_SE_ZYADA.pdf">📦 Qty 1 se Zyada Labels — Alag PDF ⬇</a>
       <!-- 📢 AD SKUs — alag sorted PDF -->
       <div id="lAdBox" style="display:none;margin-top:6px;padding:14px;border:2px solid #f59e0b;border-radius:14px;background:linear-gradient(135deg,#fffbeb,#fef3c7)">
         <button type="button" onclick="lAdToggleInner()" style="width:100%;display:flex;justify-content:space-between;align-items:center;background:none;border:none;padding:0;cursor:pointer;font-family:inherit;font-size:13px;font-weight:900;color:#92400e">
@@ -6066,10 +6067,20 @@ function _adPages(){ return lSPages.filter(p=>p.sku&&_adSaved.has(_nk(p.sku))); 
 
 // Ad SKUs select hote hi unke labels main + courier PDFs se hat jaate hain (label sirf ek jagah — double nahi)
 const _adExcl=true;
-function _adMainPages(){ return _adExcl?lSPages.filter(p=>!(p.sku&&_adSaved.has(_nk(p.sku)))):lSPages; }
+function _isQtyGt1(p){ return (p.qtyN||1)>1; }
+function _adMainPages(){ return lSPages.filter(p=>!(_adExcl&&p.sku&&_adSaved.has(_nk(p.sku)))&&!_isQtyGt1(p)); }
+// Jis label me Qty 1 se zyada hai — sirf alag PDF me jaata hai (Ad SKU wale labels Ad PDF me hi rehte hain, double nahi)
+function _qtyPages(){ return lSPages.filter(p=>_isQtyGt1(p)&&!(p.sku&&_adSaved.has(_nk(p.sku)))); }
+function _lQtyBtnUpdate(){
+  const a=document.getElementById('lQtyPdf'); if(!a) return;
+  const n=_qtyPages().length;
+  if(n){ a.href='#'; a.style.display='flex'; a.textContent='📦 Qty 1 se Zyada Labels — Alag PDF ('+n+' labels) ⬇'; }
+  else { a.style.display='none'; }
+}
 async function _lBuildMain(setP){
   setP=setP||function(){};
   const pagesAll=_adMainPages();
+  _lQtyBtnUpdate();
   const byC={};
   pagesAll.forEach(info=>{ const c=info.courier||'Other'; (byC[c]=byC[c]||[]).push(info); });
   const bName=(typeof bulkFiles!=='undefined'&&bulkFiles.length)?bulkFiles[0].file.name.replace(/\.pdf$/i,''):'Labels';
@@ -6215,6 +6226,7 @@ function lAdReset(){
   const a=document.getElementById('lAdPdf');
   if(a){ if(a.href&&a.href.startsWith('blob:')) URL.revokeObjectURL(a.href); a.removeAttribute('href'); a.style.display='none'; }
   const b=document.getElementById('lAdBox'); if(b) b.style.display='none';
+  { const q=document.getElementById('lQtyPdf'); if(q){ q.style.display='none'; q.removeAttribute('href'); } }
 }
 async function lAutoMergeSKUs(){
   if(!lOrders.length){toast('Pehle PDF process karo','#dc2626');return;}
@@ -8602,8 +8614,7 @@ async function lProcess(){
             raw: srcBytes,          // use merged/cropped bytes as source
             srcDoc: finalSrcDoc,    // shared doc reference
             pi: mergedPageIdx,      // global page index in merged PDF
-            qty: 1,
-            courier: p.courier,
+            qty: 1, qtyN: p.qty||1,\1courier: p.courier,
             sku: p.sku,
             ekCode: p.ekCode||'',
             itemSku: p.itemSku||null, itemQty: p.itemQty||1, amzGeom: p.amzGeom||null, amzLowInk: (p.amzLowInk==null?null:p.amzLowInk),
@@ -8655,7 +8666,7 @@ async function lProcess(){
           if(!isEkartLarge&&!isEkartSmall&&(p.qty||0)===0) return;
           const crop=getAutoCropMargins();
           const hasCrop=crop.t||crop.b||crop.l||crop.r;
-          const info={raw:result.raw,srcDoc,pi:p.pi,qty:1,courier:p.courier,sku:p.sku,ekCode:p.ekCode||'',itemSku:p.itemSku||null,itemQty:p.itemQty||1,amzGeom:p.amzGeom||null,amzLowInk:(p.amzLowInk==null?null:p.amzLowInk),dAwb:p.awb||'',dOid:p.orderId||'',dPlat:p.platform||'',dOrd:p._ord||null,crop:hasCrop?crop:null};
+          const info={raw:result.raw,srcDoc,pi:p.pi,qty:1,qtyN:p.qty||1,courier:p.courier,sku:p.sku,ekCode:p.ekCode||'',itemSku:p.itemSku||null,itemQty:p.itemQty||1,amzGeom:p.amzGeom||null,amzLowInk:(p.amzLowInk==null?null:p.amzLowInk),dAwb:p.awb||'',dOid:p.orderId||'',dPlat:p.platform||'',dOrd:p._ord||null,crop:hasCrop?crop:null};
           allPagesFlat.push(info);
           const c=p.courier||'Other';
           if(!allPagesByCourier[c])allPagesByCourier[c]=[];
@@ -10275,7 +10286,7 @@ function _dlStampName(base){
   const ap=(p.dayPeriod||'').toLowerCase();
   return base+' '+p.hour+'.'+p.minute+' '+ap+' '+p.day+'.'+p.month+'.'+p.year;
 }
-const _DL_NAMES={lAll:'all couriers',ldV:'valmo',ldD:'delhivery',ldX:'xpress bees',ldEkS:'ekart small',ldEkL:'ekart large',ldEkDelh:'ekart delhivery',ldAm:'amazon',lAdPdf:'ad skus'};
+const _DL_NAMES={lAll:'all couriers',ldV:'valmo',ldD:'delhivery',ldX:'xpress bees',ldEkS:'ekart small',ldEkL:'ekart large',ldEkDelh:'ekart delhivery',ldAm:'amazon',lAdPdf:'ad skus',lQtyPdf:'qty 1 se zyada'};
 // Jin PDFs me Meesho labels hote hain unme har Meesho label par "Courier | date | time" stamp lagta hai.
 // Time = download button dabane ka time, isliye ye PDFs click par hi banti hain.
 const _DL_LIVE={
@@ -10284,7 +10295,8 @@ const _DL_LIVE={
   ldD:()=>_adMainPages().filter(p=>p.courier==='Delhivery'),
   ldX:()=>_adMainPages().filter(p=>p.courier==='Xpress Bees'),
   ldAm:()=>_adMainPages().filter(p=>p.courier==='Amazon Logistics'),
-  lAdPdf:()=>_adPages().sort(lPageCmp)
+  lAdPdf:()=>_adPages().sort(lPageCmp),
+  lQtyPdf:()=>_qtyPages().sort(lPageCmp)
 };
 const _dlBusy={};
 async function _dlBuildAndSave(id){
@@ -11899,6 +11911,28 @@ function redFlash(msg='❌ Not Found'){
   setTimeout(()=>{ overlay.style.opacity='0'; },500);
 }
 let rtoList=[],rtoScanner=null,rtoFoundTotal=0,rtoMissTotal=0;
+// Normal Pkt ID scanner: Pkt ID ke neeche uska QR (qrcode-generator lazy load hota hai, load hote hi list dobara render)
+const _rtoQrCache=new Map();let _rtoQrLoading=false;
+function _rtoQrHtml(t){
+  t=String(t||'');if(!t)return '';
+  if(typeof qrcode==='undefined'){
+    if(!_rtoQrLoading){_rtoQrLoading=true;_ensureLib('qrgen').then(()=>rtoRenderList()).catch(()=>{_rtoQrLoading=false;});}
+    return '';
+  }
+  let u=_rtoQrCache.get(t);
+  if(u===undefined){
+    u='';
+    try{
+      const qr=qrcode(0,'M');qr.addData(t);qr.make();
+      const n=qr.getModuleCount(),S=6,M=3,d=(n+2*M)*S,c=document.createElement('canvas');c.width=c.height=d;
+      const g=c.getContext('2d');g.fillStyle='#fff';g.fillRect(0,0,d,d);g.fillStyle='#000';
+      for(let r=0;r<n;r++)for(let k=0;k<n;k++)if(qr.isDark(r,k))g.fillRect((k+M)*S,(r+M)*S,S,S);
+      u=c.toDataURL('image/png');
+    }catch(e){}
+    _rtoQrCache.set(t,u);
+  }
+  return u?'<div style="margin-top:5px"><img src="'+u+'" alt="Pkt ID QR" width="88" height="88" style="display:block;background:#fff;border:1px solid #e5e7eb;border-radius:6px"></div>':'';
+}
 function rtoRenderList(){
   const n=rtoList.length;
   document.getElementById('rtoCount').textContent=n;
@@ -11916,7 +11950,7 @@ function rtoRenderList(){
     const tr=document.createElement('tr');
     tr.style.cssText='border-bottom:1px solid #fef3c7;'+(i%2===0?'':'background:#fffbeb');
     const time=new Date(item.ts).toLocaleTimeString('en-IN',{hour:'2-digit',minute:'2-digit'});
-    const pid=item.packetId?`<span style="background:#dcfce7;color:#166534;border-radius:5px;padding:2px 7px;font-weight:900;font-family:'Fira Code',monospace;font-size:11px">${item.packetId}</span>`:`<span style="color:#dc2626;font-size:11px;font-weight:700">—</span>`;
+    const pid=item.packetId?`<span style="background:#dcfce7;color:#166534;border-radius:5px;padding:2px 7px;font-weight:900;font-family:'Fira Code',monospace;font-size:11px">${item.packetId}</span>${_rtoQrHtml(item.packetId)}`:`<span style="color:#dc2626;font-size:11px;font-weight:700">—</span>`;
     const productName=item.productName||(item.sku?(skuLookup?skuLookup(item.sku)||item.sku:item.sku):'—');
     tr.innerHTML=`<td style="padding:8px 10px;font-size:11px;color:#9ca3af">${n-i}</td><td style="padding:8px 10px;font-family:'Fira Code',monospace;font-size:10px;font-weight:700;color:#d97706;word-break:break-all">${item.awb}</td><td style="padding:8px 10px">${pid}</td><td style="padding:8px 10px;font-family:'Fira Code',monospace;font-size:10px;color:#818cf8;word-break:break-all">${item.orderId||'—'}</td><td style="padding:8px 10px;font-size:11px;font-weight:700;color:#059669">${productName}</td><td style="padding:8px 10px;font-size:12px;font-weight:800;color:#374151;text-align:center">${item.qty||'—'}</td><td style="padding:8px 10px;font-size:10px;color:#9ca3af">${time}</td><td style="padding:4px"><button onclick="rtoRemoveConfirm(${i})" style="background:#fef2f2;border:1.5px solid #fecaca;border-radius:8px;width:30px;height:30px;color:#ef4444;font-size:16px;cursor:pointer;display:flex;align-items:center;justify-content:center;margin:auto">❌</button></td>`;
     tbody.appendChild(tr);
@@ -12284,6 +12318,100 @@ function rtoBulkCopy(){
   const done=()=>toast('📋 Copy ho gaya (AWB ⇥ Pkt ID) — Excel/Sheet mein paste karo','#059669');
   const fb=()=>{const t=document.createElement('textarea');t.value=txt;t.style.cssText='position:fixed;opacity:0';document.body.appendChild(t);t.select();try{document.execCommand('copy');done();}catch(e){toast('❌ Copy nahi hua','#dc2626');}t.remove();};
   if(navigator.clipboard&&navigator.clipboard.writeText)navigator.clipboard.writeText(txt).then(done).catch(fb);else fb();
+}
+// ══════════ BULK PKT ID — CAMERA / PHOTO se AWB text (OCR, Google Lens jaisa) ══════════
+// Photo → Tesseract OCR → AWB jaise codes → rcText (edit kar sakte ho) → "List me daalo" se rbInput mein append.
+let _rcStream=null,_rcWorker=null,_rcBusy=false;
+function _rcSt(m,c){const e=document.getElementById('rcStatus');if(e){e.textContent=m||'';e.style.color=c||'#c4b5fd';}}
+function _rcCodes(txt,raw){
+  const out=[],seen=new Set();
+  String(txt||'').toUpperCase().split(/[^A-Z0-9_\-]+/).forEach(t=>{
+    t=t.replace(/^[-_]+|[-_]+$/g,'');
+    if(t.length<4||seen.has(t))return;
+    if(!raw){
+      if(t.length<8||t.length>40)return;                    // AWB / Order ID chhote-bade nahi hote
+      if((t.match(/\d/g)||[]).length<6)return;              // kam se kam 6 digit
+      if(/^[6-9]\d{9}$/.test(t))return;                     // mobile number hata do
+    }
+    seen.add(t);out.push(t);
+  });
+  return out;
+}
+async function _rcOcr(canvas){
+  if(typeof Tesseract==='undefined')await _ensureLib('tesseract');
+  if(!_rcWorker){
+    _rcWorker=await Tesseract.createWorker('eng',1,Object.assign({logger:()=>{}},window._tessWorkerOpts||{}));
+    await _rcWorker.setParameters({tessedit_char_whitelist:'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-',tessedit_pageseg_mode:'11'});
+  }
+  const r=await _rcWorker.recognize(canvas);
+  return (r&&r.data&&r.data.text)||'';
+}
+async function _rcRun(src,w,h,tag){
+  if(_rcBusy){toast('⏳ Pehli photo ka text padh raha hu — thoda ruko','#f59e0b');return;}
+  _rcBusy=true;_rcSt('⏳ Text padh raha hu'+(tag||'')+'... (pehli baar 10-15 sec lag sakte hain)');
+  try{
+    const k=Math.min(2,2000/Math.max(w,h)),c=document.createElement('canvas');
+    c.width=Math.round(w*k);c.height=Math.round(h*k);
+    const g=c.getContext('2d');try{g.filter='grayscale(1) contrast(1.5)';}catch(e){}
+    g.drawImage(src,0,0,c.width,c.height);
+    const codes=_rcCodes(await _rcOcr(c),document.getElementById('rcRaw').checked);
+    const ta=document.getElementById('rcText'),have=new Set(_rbParse(ta.value).list);
+    const fresh=codes.filter(x=>!have.has(x));
+    ta.value=(ta.value.trim()?ta.value.trim()+'\n':'')+fresh.join('\n');
+    rbCamCount();
+    if(fresh.length){_rcSt('✅ '+fresh.length+' naya code mila'+(tag||''),'#86efac');if(navigator.vibrate)navigator.vibrate(60);}
+    else _rcSt('⚠️ Naya AWB nahi mila — label seedha, roshni mein, paas se dobara lo (ya "Filter off" karo)','#fcd34d');
+  }catch(e){
+    _rcSt('❌ OCR fail: '+(e.message||e)+' — internet check karo','#fca5a5');
+  }finally{_rcBusy=false;}
+}
+function _rcLoad(f){return new Promise((ok,no)=>{const u=URL.createObjectURL(f),i=new Image();i.onload=()=>{URL.revokeObjectURL(u);ok(i);};i.onerror=()=>{URL.revokeObjectURL(u);no(new Error('Photo khul nahi payi'));};i.src=u;});}
+async function rbCamFiles(inp){
+  const files=[...(inp.files||[])];inp.value='';
+  for(let i=0;i<files.length;i++){
+    try{const im=await _rcLoad(files[i]);await _rcRun(im,im.naturalWidth,im.naturalHeight,files.length>1?' ('+(i+1)+'/'+files.length+')':'');}
+    catch(e){_rcSt('❌ '+(e.message||e),'#fca5a5');}
+  }
+}
+async function rbCamShot(){
+  const v=document.getElementById('rcVideo');
+  if(!_rcStream||!v.videoWidth){toast('⚠️ Live camera ready nahi — 🖼 Gallery se photo lo','#f59e0b');return;}
+  await _rcRun(v,v.videoWidth,v.videoHeight,'');
+}
+async function rbCamOpen(){
+  document.getElementById('rcModal').style.display='flex';
+  rbCamCount();_rcSt('');
+  const msg=document.getElementById('rcMsg');msg.textContent='';
+  try{
+    if(!navigator.mediaDevices||!navigator.mediaDevices.getUserMedia)throw new Error('nocam');
+    let s;
+    try{s=await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:'environment'},width:{ideal:1920},height:{ideal:1080}}});}
+    catch(e){s=await navigator.mediaDevices.getUserMedia({video:true});}
+    _rcStream=s;
+    const v=document.getElementById('rcVideo');v.muted=true;v.setAttribute('playsinline','');v.srcObject=s;
+    await v.play().catch(()=>{});
+  }catch(e){
+    msg.textContent='📵 Live camera nahi chali (permission block ya file content:// se khuli hai). Neeche 🖼 Gallery dabao — wahan se Camera ya photo choose karo, OCR wahi ho jayega.';
+  }
+}
+function rbCamClose(){
+  if(_rcStream){_rcStream.getTracks().forEach(t=>t.stop());_rcStream=null;}
+  const v=document.getElementById('rcVideo');if(v)v.srcObject=null;
+  if(_rcWorker){try{_rcWorker.terminate();}catch(e){}_rcWorker=null;}
+  document.getElementById('rcModal').style.display='none';
+}
+function rbCamCount(){
+  const n=_rbParse(document.getElementById('rcText').value).list.length;
+  document.getElementById('rcAddBtn').textContent='✅ List me daalo'+(n?' ('+n+')':'');
+}
+function rbCamClear(){document.getElementById('rcText').value='';rbCamCount();_rcSt('');}
+function rbCamAdd(){
+  const add=_rbParse(document.getElementById('rcText').value).list;
+  if(!add.length){toast('⚠️ Koi AWB nahi hai','#f59e0b');return;}
+  const inp=document.getElementById('rbInput'),have=new Set(_rbParse(inp.value).list),fresh=add.filter(x=>!have.has(x));
+  inp.value=(inp.value.trim()?inp.value.trim()+'\n':'')+fresh.join('\n');
+  rtoBulkCount();rbCamClear();rbCamClose();
+  toast('✅ '+fresh.length+' AWB list mein add hue'+(add.length>fresh.length?' ('+(add.length-fresh.length)+' pehle se the)':''),'#059669',3000);
 }
 let _repGenerating=false;let _repRunId=0;async function repUpdateSessionCounts(){
   // No-op: repSessionDisp/repSessionCancel/repSessionNet elements don't exist anywhere in the HTML,
@@ -17325,6 +17453,35 @@ function siConfirmCancel(){
   </div>
 </div>
 
+<!-- ── Bulk Pkt ID: Camera / Photo se AWB text (OCR, Google Lens jaisa) ── -->
+<div id="rcModal" style="display:none;position:fixed;inset:0;z-index:10030;background:#0b0b14;flex-direction:column;font-family:'Outfit','DM Sans',sans-serif">
+  <div style="background:#12121f;padding:12px 14px;display:flex;align-items:center;gap:10px;flex-shrink:0">
+    <button onclick="rbCamClose()" style="background:rgba(255,255,255,.1);border:none;color:#fff;font-size:17px;font-weight:800;width:36px;height:36px;border-radius:10px;cursor:pointer">←</button>
+    <div style="flex:1">
+      <div style="font-size:15px;font-weight:900;color:#fff">📷 AWB Scan (Text OCR)</div>
+      <div style="font-size:10px;font-weight:600;color:#9ca3af">Label ki photo lo — AWB text apne aap nikal jayega</div>
+    </div>
+  </div>
+  <div style="position:relative;flex:1;min-height:0;background:#000;display:flex;align-items:center;justify-content:center">
+    <video id="rcVideo" playsinline muted style="max-width:100%;max-height:100%"></video>
+    <div id="rcMsg" style="position:absolute;left:0;right:0;padding:20px;text-align:center;color:#e5e7eb;font-size:12px;font-weight:700"></div>
+  </div>
+  <div style="background:#12121f;padding:10px 14px 14px;flex-shrink:0">
+    <div id="rcStatus" style="min-height:16px;margin-bottom:6px;font-size:12px;font-weight:700;text-align:center;color:#c4b5fd"></div>
+    <div style="display:grid;grid-template-columns:2fr 1fr;gap:8px;margin-bottom:8px">
+      <button onclick="rbCamShot()" style="padding:13px 8px;border:none;border-radius:12px;background:linear-gradient(135deg,#7c3aed,#6d28d9);color:#fff;font-size:14px;font-weight:900;cursor:pointer;font-family:'Outfit',sans-serif">📸 Photo Lo</button>
+      <button onclick="document.getElementById('rcFile').click()" style="padding:13px 8px;border:2px solid #4c4a6b;border-radius:12px;background:transparent;color:#ddd6fe;font-size:13px;font-weight:900;cursor:pointer;font-family:'Outfit',sans-serif">🖼 Gallery</button>
+    </div>
+    <input type="file" id="rcFile" accept="image/*" multiple onchange="rbCamFiles(this)" style="display:none">
+    <textarea id="rcText" oninput="rbCamCount()" placeholder="Nikle hue AWB yahan aayenge (har line mein ek) — galti ho to yahin edit kar lo" style="width:100%;height:88px;box-sizing:border-box;padding:9px 11px;border:2px solid #4c4a6b;border-radius:12px;background:#1a1a2e;color:#fff;font-family:'Fira Code',monospace;font-size:12px;font-weight:600;outline:none;resize:none"></textarea>
+    <div style="display:flex;align-items:center;gap:8px;margin-top:8px">
+      <label style="flex:1;font-size:10px;font-weight:700;color:#9ca3af;display:flex;align-items:center;gap:5px"><input type="checkbox" id="rcRaw"> Filter off (sab text lao)</label>
+      <button onclick="rbCamClear()" style="padding:11px 13px;border:none;border-radius:11px;background:rgba(255,255,255,.1);color:#fca5a5;font-size:12px;font-weight:800;cursor:pointer">🗑</button>
+      <button id="rcAddBtn" onclick="rbCamAdd()" style="padding:11px 16px;border:none;border-radius:11px;background:linear-gradient(135deg,#16a34a,#15803d);color:#fff;font-size:13px;font-weight:900;cursor:pointer;font-family:'Outfit',sans-serif">✅ List me daalo</button>
+    </div>
+  </div>
+</div>
+
 <!-- ── Bulk Pkt ID: AWB / Order ID paste karo → Pkt ID + QR PDF ── -->
 <div id="rbModal" style="display:none;position:fixed;inset:0;z-index:10020;background:#f8f7ff;flex-direction:column;font-family:'Outfit','DM Sans',sans-serif">
   <div style="background:#12121f;padding:12px 14px;display:flex;align-items:center;gap:10px;flex-shrink:0">
@@ -17335,6 +17492,7 @@ function siConfirmCancel(){
     </div>
   </div>
   <div style="flex:1;overflow-y:auto;-webkit-overflow-scrolling:touch;padding:12px 14px 80px">
+    <button onclick="rbCamOpen()" style="width:100%;padding:12px;margin-bottom:8px;border:2px dashed #a78bfa;border-radius:12px;background:#f5f3ff;color:#6d28d9;font-size:13px;font-weight:900;cursor:pointer;font-family:'Outfit',sans-serif">📷 Camera / Photo se AWB scan (text OCR)</button>
     <textarea id="rbInput" oninput="rtoBulkCount()" placeholder="Yahan AWB paste karo — har line mein ek, ya space / comma se alag.&#10;(Order ID bhi chalega)&#10;&#10;FMPP1234567890&#10;FMPP1234567891&#10;..." style="width:100%;min-height:150px;box-sizing:border-box;padding:11px 12px;border:2px solid #ddd6fe;border-radius:12px;font-family:'Fira Code',monospace;font-size:12px;font-weight:600;color:#1a1a2e;outline:none;resize:vertical;background:#fff"></textarea>
     <div style="display:flex;align-items:center;justify-content:space-between;margin:6px 2px 10px">
       <span id="rbCount" style="font-size:11px;font-weight:700;color:#6b7280">0 unique AWB / Order ID</span>
