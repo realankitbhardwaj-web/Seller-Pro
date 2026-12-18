@@ -8614,7 +8614,8 @@ async function lProcess(){
             raw: srcBytes,          // use merged/cropped bytes as source
             srcDoc: finalSrcDoc,    // shared doc reference
             pi: mergedPageIdx,      // global page index in merged PDF
-            qty: 1, qtyN: p.qty||1,\1courier: p.courier,
+            qty: 1, qtyN: p.qty||1,
+            courier: p.courier,
             sku: p.sku,
             ekCode: p.ekCode||'',
             itemSku: p.itemSku||null, itemQty: p.itemQty||1, amzGeom: p.amzGeom||null, amzLowInk: (p.amzLowInk==null?null:p.amzLowInk),
@@ -12189,8 +12190,9 @@ async function _rbBuildPdf(results,onProgress){
     if(r.packetIds.length)r.packetIds.forEach((p,i)=>cards.push({awb:r.awb,pid:p,status:'found',extra:r.packetIds.length>1?(i+1)+'/'+r.packetIds.length:''}));
     else cards.push({awb:r.awb,pid:'',status:r.status,extra:''});
   });
-  const PW=595.28,PH=841.89,MX=24,TOP=34,BOT=22,GAP=8,COLS=2,ROWS=5,PER=COLS*ROWS;
-  const cw=(PW-2*MX-GAP*(COLS-1))/COLS,ch=(PH-TOP-BOT-GAP*(ROWS-1))/ROWS,qs=106;
+  // Single column: ek row = ek card (AWB QR | PKT ID QR), poori page width me
+  const PW=595.28,PH=841.89,MX=24,TOP=34,BOT=22,GAP=8,COLS=1,ROWS=6,PER=COLS*ROWS;
+  const cw=(PW-2*MX-GAP*(COLS-1))/COLS,ch=(PH-TOP-BOT-GAP*(ROWS-1))/ROWS,qs=90;
   const imgCache=new Map();
   const getImg=async t=>{
     if(imgCache.has(t))return imgCache.get(t);
