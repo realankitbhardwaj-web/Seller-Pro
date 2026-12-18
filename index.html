@@ -7819,16 +7819,17 @@ function extractFlipkart(lines,rawItems){
       }
     }
   }
-  function getQtyFromColumn(skuText){
-    if(qtyColX < 0 || !rawItems || !rawItems.length) return 1;
+  function getQtyFromColumn(skuText,nf){
+    if(nf===undefined) nf=1;
+    if(qtyColX < 0 || !rawItems || !rawItems.length) return nf;
     let skuY = -1;
     for(const it of rawItems){
       const s=(it.str||'').trim();
-      if(s===skuText||s.startsWith(skuText)||skuText.startsWith(s)){
+      if(s===skuText||s.startsWith(skuText)||skuText.startsWith(s)||(skuText.length>=4&&s.includes(skuText))){
         skuY=Math.round(it.transform[5]); break;
       }
     }
-    if(skuY < 0) return 1;
+    if(skuY < 0) return nf;
     for(const it of rawItems){
       const iy=Math.round(it.transform[5]);
       const ix=it.transform[4];
@@ -7838,7 +7839,19 @@ function extractFlipkart(lines,rawItems){
         if(!isNaN(n)&&String(n)===s&&n>0&&n<1000) return n;
       }
     }
-    return 1;
+    return nf;
+  }
+  // "7 QTY - P02EK-CLASSIC-2L | Description" format: SKU ke aage hi qty likhi hoti hai (row number ke baad).
+  // Pehle yahan pehla shabd ("7") SKU maan ke skip ho jata tha aur agli line ka koi random shabd SKU ban jata tha, qty 1 reh jati thi.
+  {
+    const pm=txt.match(/(?:^|[\s|])(\d{1,3})\s*QTY\s*[-\u2013:]\s*([A-Za-z0-9][A-Za-z0-9_.\-]*[A-Za-z0-9])/i);
+    if(pm&&/[A-Za-z]/.test(pm[2])&&!FK_AWB_RE.test(pm[2])){
+      const sku=pm[2];
+      const colQ=getQtyFromColumn(sku,null);          // QTY column me alag se number ho to wahi pakka (row number chipakne se bachata hai)
+      let qty=(colQ!=null)?colQ:parseInt(pm[1],10);
+      if(!(qty>0&&qty<1000))qty=1;
+      return{sku,qty,courier};
+    }
   }
   let hi=-1;
   for(let i=0;i<labelLines.length;i++){const l=labelLines[i];if((l.includes('SKU ID')||l.includes('SKU'))&&(l.includes('QTY')||l.includes('Qty')||l.includes('Description'))){hi=i;break;}}
@@ -12031,10 +12044,20 @@ async function _rtoDoLookupInner(rawInput){
       if(r&&r.length){const o=r[0];orderId=o.order_id||'';sku=o.sku||'';courier=o.courier||'';productName=o.product_name||'';}
     }catch(e){}
   } else {
+    // Delhivery / XpressBees ke AWB sirf number hote hain (13 / 14 se shuru, 13-14 digit) — pehle AWB column me dhundo,
+    // pehle ye seedha Order ID maan liya jata tha isliye "Not Found" aata tha.
+    if(/^\d{12,16}$/.test(input)){
+      try{
+        const r=await sbReq('GET','orders',null,'awb=eq.'+encodeURIComponent(input)+'&select=awb,order_id,sku,courier,product_name&limit=1');
+        if(r&&r.length){const o=r[0];awb=(o.awb||'').toUpperCase();orderId=o.order_id||'';sku=o.sku||'';courier=o.courier||'';productName=o.product_name||'';}
+      }catch(e){}
+    }
+    if(!awb){
     try{
       const r=await sbReq('GET','orders',null,'order_id=eq.'+encodeURIComponent(input)+'&select=awb,order_id,sku,courier,product_name&limit=1');
       if(r&&r.length){const o=r[0];awb=(o.awb||'').toUpperCase();orderId=o.order_id||'';sku=o.sku||'';courier=o.courier||'';productName=o.product_name||'';}
     }catch(e){}
+    }
     if(!awb){
       try{
         const dr=await sbReq('GET','dispatch',null,'order_id=eq.'+encodeURIComponent(input)+'&select=order_id,packet_id,order_date&limit=1');
@@ -12343,10 +12366,35 @@ function rtoBulkCopy(){
 // Photo → Tesseract OCR → AWB jaise codes → rcText (edit kar sakte ho) → "List me daalo" se rbInput mein append.
 let _rcStream=null,_rcWorker=null,_rcBusy=false;
 function _rcSt(m,c){const e=document.getElementById('rcStatus');if(e){e.textContent=m||'';e.style.color=c||'#c4b5fd';}}
+// Valmo / courier app ki list me AWB ke aage ek icon hota hai (📦 + red dot). OCR use "0", "O", "8" jaisa character padh leta hai
+// aur AWB ke aage chipka deta hai (jaise 0VL0086374810216). Yahan AWB ki pehchaan (prefix + digits) se aage ka kachra hata dete hain
+// aur digits wale hisse me O/I/S/B jaise galat letters ko digit bana dete hain. Valmo AWB = "VL" + 13 digit.
+function _rcFixAwb(t){
+  const dig=x=>x.replace(/[OQD]/g,'0').replace(/[IL|]/g,'1').replace(/S/g,'5').replace(/B/g,'8').replace(/Z/g,'2');
+  for(let i=t.indexOf('VL');i!==-1;i=t.indexOf('VL',i+1)){
+    const tail=t.slice(i+2);
+    if(!/^[0-9OQDILSBZ|]{11,15}$/.test(tail))continue;
+    const d=dig(tail);
+    if(/^\d+$/.test(d))return 'VL'+(d.length>13?d.slice(0,13):d);
+  }
+  // Delhivery / XpressBees: sirf digits, 13 ya 14 digit, 13/14 se shuru. Aage icon ka 1-2 extra char chipka ho to hata do.
+  if(/^[0-9OQDILSBZ|]{13,16}$/.test(t)){
+    const d=dig(t);
+    if(/^\d+$/.test(d)){
+      const ok=x=>/^1[34]\d{11,12}$/.test(x);
+      if(ok(d))return d;
+      for(const n of [1,2])if(ok(d.slice(n)))return d.slice(n);
+    }
+  }
+  const m=t.match(/(FMP[A-Z]?|FMPC|FMPP|FMLM|FMMO|EKRT|EKMP)[A-Z0-9]{6,20}$/);
+  if(m&&m.index>0&&m.index<=2)return t.slice(m.index);
+  return t;
+}
 function _rcCodes(txt,raw){
   const out=[],seen=new Set();
   String(txt||'').toUpperCase().split(/[^A-Z0-9_\-]+/).forEach(t=>{
     t=t.replace(/^[-_]+|[-_]+$/g,'');
+    if(!raw)t=_rcFixAwb(t);
     if(t.length<4||seen.has(t))return;
     if(!raw){
       if(t.length<8||t.length>40)return;                    // AWB / Order ID chhote-bade nahi hote
@@ -12357,21 +12405,49 @@ function _rcCodes(txt,raw){
   });
   return out;
 }
-async function _rcOcr(canvas){
+let _rcWlMode=null;
+async function _rcWorkerGet(mode){
   if(typeof Tesseract==='undefined')await _ensureLib('tesseract');
   if(!_rcWorker){
     _rcWorker=await Tesseract.createWorker('eng',1,Object.assign({logger:()=>{}},window._tessWorkerOpts||{}));
-    await _rcWorker.setParameters({tessedit_char_whitelist:'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-',tessedit_pageseg_mode:'11'});
+    _rcWlMode=null;
   }
-  const r=await _rcWorker.recognize(canvas);
+  if(_rcWlMode!==mode){
+    // 'res' = sirf A-Z 0-9 _ - (AWB ke liye accurate) | 'free' = poora text (Lens-style select ke liye)
+    await _rcWorker.setParameters({tessedit_char_whitelist:mode==='res'?'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-':'',tessedit_pageseg_mode:'11'});
+    _rcWlMode=mode;
+  }
+  return _rcWorker;
+}
+async function _rcOcr(canvas){
+  const w=await _rcWorkerGet('res');
+  const r=await w.recognize(canvas);
   return (r&&r.data&&r.data.text)||'';
 }
+// Words + unke box (bbox) — Lens-style select ke liye. tesseract.js v5 (data.words) aur naye version (data.blocks) dono handle.
+function _rcFlattenWords(data){
+  let ws=(data&&data.words)||[];
+  if(!ws.length&&data&&data.blocks){
+    (data.blocks||[]).forEach(bl=>(bl.paragraphs||[]).forEach(pa=>(pa.lines||[]).forEach(li=>(li.words||[]).forEach(wd=>ws.push(wd)))));
+  }
+  return ws.filter(w=>w&&w.bbox&&String(w.text||'').trim()&&(w.confidence==null||w.confidence>=10));
+}
+async function _rcOcrWords(canvas){
+  const w=await _rcWorkerGet('free');
+  const r=await w.recognize(canvas,{},{blocks:true});
+  return _rcFlattenWords(r&&r.data);
+}
 // Grayscale + auto-levels (1%-99%). Pehle ctx.filter use hota tha jo iPhone/Safari me chalta hi nahi — to wahan koi preprocessing nahi hoti thi.
-function _rcPrep(src,w,h){
-  const k=Math.min(2,2200/Math.max(w,h)),c=document.createElement('canvas');
+function _rcBase(src,w,h,maxDim){
+  const k=Math.min(2,(maxDim||2200)/Math.max(w,h)),c=document.createElement('canvas');
   c.width=Math.round(w*k);c.height=Math.round(h*k);
+  c.getContext('2d').drawImage(src,0,0,c.width,c.height);
+  return c;
+}
+function _rcGray(base){
+  const c=document.createElement('canvas');c.width=base.width;c.height=base.height;
   const g=c.getContext('2d',{willReadFrequently:true});
-  g.drawImage(src,0,0,c.width,c.height);
+  g.drawImage(base,0,0);
   try{
     const im=g.getImageData(0,0,c.width,c.height),d=im.data,n=d.length/4,hist=new Uint32Array(256);
     for(let i=0;i<d.length;i+=4){const y=(d[i]*299+d[i+1]*587+d[i+2]*114)/1000|0;d[i]=y;hist[y]++;}
@@ -12385,6 +12461,7 @@ function _rcPrep(src,w,h){
   }catch(e){}
   return c;
 }
+function _rcPrep(src,w,h,maxDim){return _rcGray(_rcBase(src,w,h,maxDim));}
 // Naye codes textarea me jodo + live chips dikhao. Return: naye codes ki list
 let _rcShown=[];
 function _rcAddCodes(codes){
@@ -12412,6 +12489,101 @@ async function _rcRun(src,w,h,tag){
     else _rcSt('⚠️ Naya AWB nahi mila — label seedha, roshni mein, paas se dobara lo (ya \"Filter off\" karo)','#fcd34d');
   }catch(e){
     _rcSt('❌ OCR fail: '+(e.message||e)+' — internet check karo','#fca5a5');
+  }finally{_rcBusy=false;}
+}
+// ══════════ LENS-STYLE TEXT SELECT: photo lo → text par tap / ungli ghumao → select → Copy / List me daalo ══════════
+let _rcLensWords=[],_rcLensSel=new Set(),_rcLensOpen=false,_rcDrag=null;
+function _rcLensWordText(w){ // copy me AWB ke aage ka icon-kachra hata do (0VL… → VL…)
+  const raw=String(w.text||'').trim(),up=raw.toUpperCase().replace(/[^A-Z0-9_\-]/g,'');
+  const fx=up?_rcFixAwb(up):'';
+  return (fx&&fx!==up)?fx:raw;
+}
+function _rcLensOrder(){ // reading order: upar se neeche, ek line me left→right
+  const idx=[..._rcLensSel].map(i=>({i,w:_rcLensWords[i]})).filter(o=>o.w);
+  idx.forEach(o=>{o.yc=(o.w.bbox.y0+o.w.bbox.y1)/2;o.h=o.w.bbox.y1-o.w.bbox.y0;});
+  idx.sort((a,b)=>a.yc-b.yc);
+  const lines=[];
+  idx.forEach(o=>{const L=lines[lines.length-1];if(L&&Math.abs(o.yc-L.yc)<Math.max(o.h,L.h)*.6)L.items.push(o);else lines.push({yc:o.yc,items:[o]});});
+  const out=[];lines.forEach(L=>{L.items.sort((a,b)=>a.w.bbox.x0-b.w.bbox.x0);L.items.forEach(o=>out.push(o));});
+  return out;
+}
+function _rcLensRefresh(){
+  const ta=document.getElementById('rcLensSel');if(!ta)return;
+  ta.value=_rcLensOrder().map(o=>_rcLensWordText(o.w)).join('\n');
+  const n=_rcLensSel.size;
+  document.getElementById('rcLensCnt').textContent=n?(n+' select'):'Kuch select nahi';
+}
+function _rcLensSet(i,on){
+  if(on)_rcLensSel.add(i);else _rcLensSel.delete(i);
+  const el=document.querySelector('#rcLensBoxes .rcw[data-i="'+i+'"]');
+  if(el){el.style.background=on?'rgba(66,133,244,.42)':'rgba(255,255,255,.07)';el.style.borderColor=on?'#4285f4':'rgba(255,255,255,.4)';}
+}
+function _rcLensDown(e){
+  const el=e.target.closest&&e.target.closest('.rcw');if(!el)return;
+  e.preventDefault();
+  const i=+el.dataset.i;_rcDrag={add:!_rcLensSel.has(i)};
+  _rcLensSet(i,_rcDrag.add);
+  try{document.getElementById('rcLensBoxes').setPointerCapture(e.pointerId);}catch(x){}
+}
+function _rcLensMove(e){
+  if(!_rcDrag)return;
+  const el=document.elementFromPoint(e.clientX,e.clientY),w=el&&el.closest&&el.closest('.rcw');
+  if(w)_rcLensSet(+w.dataset.i,_rcDrag.add);
+}
+function _rcLensUp(){if(_rcDrag){_rcDrag=null;_rcLensRefresh();}}
+function rbLensAll(){_rcLensWords.forEach((w,i)=>_rcLensSet(i,true));_rcLensRefresh();}
+function rbLensNone(){_rcLensWords.forEach((w,i)=>_rcLensSet(i,false));_rcLensRefresh();}
+function rbLensAwb(){ // sirf AWB / Order-ID jaise words select karo
+  rbLensNone();
+  _rcLensWords.forEach((w,i)=>{if(_rcCodes(_rcLensWordText(w),false).length)_rcLensSet(i,true);});
+  _rcLensRefresh();
+}
+function rbLensCopy(){
+  const ta=document.getElementById('rcLensSel'),txt=ta.value;
+  if(!txt.trim()){toast('⚠️ Pehle text select karo','#f59e0b');return;}
+  const done=()=>toast('📋 Copy ho gaya — ab list me paste karo','#059669');
+  const fb=()=>{ta.focus();ta.select();try{document.execCommand('copy');done();}catch(e){toast('❌ Copy nahi hua — box me se long-press karke copy karo','#dc2626',3500);}};
+  if(navigator.clipboard&&navigator.clipboard.writeText)navigator.clipboard.writeText(txt).then(done).catch(fb);else fb();
+}
+function rbLensAdd(){
+  const add=_rbParse(document.getElementById('rcLensSel').value).list;
+  if(!add.length){toast('⚠️ Pehle text select karo','#f59e0b');return;}
+  const inp=document.getElementById('rbInput'),have=new Set(_rbParse(inp.value).list),fresh=add.filter(x=>!have.has(x));
+  inp.value=(inp.value.trim()?inp.value.trim()+'\n':'')+fresh.join('\n');
+  rtoBulkCount();
+  rbLensClose();rbCamClose();
+  toast('✅ '+fresh.length+' AWB list mein add hue'+(add.length>fresh.length?' ('+(add.length-fresh.length)+' pehle se the)':''),'#059669',3000);
+}
+function rbLensClose(){
+  _rcLensOpen=false;_rcDrag=null;
+  const l=document.getElementById('rcLens');if(l)l.style.display='none';
+  const b=document.getElementById('rcLensBoxes');if(b)b.innerHTML='';
+  _rcLensWords=[];_rcLensSel=new Set();
+}
+async function _rcLensStart(src,w,h){
+  if(_rcBusy){toast('⏳ Pehla scan chal raha hai — thoda ruko','#f59e0b');return;}
+  _rcBusy=true;
+  const lens=document.getElementById('rcLens'),msg=document.getElementById('rcLensMsg'),boxes=document.getElementById('rcLensBoxes');
+  try{
+    _rcLensOpen=true;_rcLensWords=[];_rcLensSel=new Set();boxes.innerHTML='';
+    lens.style.display='flex';
+    document.getElementById('rcLensSel').value='';document.getElementById('rcLensCnt').textContent='Kuch select nahi';
+    msg.style.display='block';msg.textContent='⏳ Text pehchaan raha hu... (pehli baar 10-15 sec lag sakte hain)';
+    const base=_rcBase(src,w,h,2200);               // frame abhi hi freeze (video aage badh jaye to bhi photo wahi rahe)
+    document.getElementById('rcLensImg').src=base.toDataURL('image/jpeg',.9);
+    const words=await _rcOcrWords(_rcGray(base));
+    if(!_rcLensOpen)return;                         // beech me band kar diya
+    _rcLensWords=words;
+    const W=base.width,H=base.height;
+    boxes.innerHTML=words.map((wd,i)=>{
+      const b=wd.bbox,px=(b.x1-b.x0)*.03+3,py=(b.y1-b.y0)*.12+3;
+      const l=(b.x0-px)/W*100,t=(b.y0-py)/H*100,ww=(b.x1-b.x0+2*px)/W*100,hh=(b.y1-b.y0+2*py)/H*100;
+      return '<div class="rcw" data-i="'+i+'" style="position:absolute;left:'+l+'%;top:'+t+'%;width:'+ww+'%;height:'+hh+'%;box-sizing:border-box;border:1px solid rgba(255,255,255,.4);border-radius:3px;background:rgba(255,255,255,.07);touch-action:none;cursor:pointer"></div>';
+    }).join('');
+    if(words.length){msg.style.display='none';}
+    else msg.textContent='⚠️ Koi text nahi mila — photo seedha, roshni me aur paas se dobara lo';
+  }catch(e){
+    msg.style.display='block';msg.textContent='❌ OCR fail: '+(e.message||e)+' — internet check karo';
   }finally{_rcBusy=false;}
 }
 // ── Barcode / QR (BarcodeDetector): ek frame me kai codes ek saath, aur OCR se kai guna fast + accurate ──
@@ -12446,7 +12618,7 @@ async function _rcLoop(){
   _rcSt('🔴 Live scan chal raha hai — label ko camera ke saamne seedha rakho','#86efac');
   while(_rcLoopOn&&_rcAuto&&_rcStream&&modal.style.display!=='none'){
     try{
-      if(v.videoWidth&&v.readyState>=2&&!_rcBusy){
+      if(v.videoWidth&&v.readyState>=2&&!_rcBusy&&!_rcLensOpen){
         const raw=document.getElementById('rcRaw').checked;
         // 1) Barcode — har ~0.3 sec, ek frame me jitne bhi hon
         _rcAddCodes(await _rcBarcodes(v,raw));
@@ -12454,7 +12626,7 @@ async function _rcLoop(){
         if(Date.now()-_rcLastOcr>2000&&!_rcBusy){
           _rcBusy=true;_rcLastOcr=Date.now();
           try{
-            const c=_rcPrep(v,v.videoWidth,v.videoHeight);
+            const c=_rcPrep(v,v.videoWidth,v.videoHeight,1500);
             _rcAddCodes(_rcCodes(await _rcOcr(c),raw));
           }finally{_rcBusy=false;}
         }
@@ -12467,6 +12639,7 @@ async function _rcLoop(){
 function _rcLoad(f){return new Promise((ok,no)=>{const u=URL.createObjectURL(f),i=new Image();i.onload=()=>{URL.revokeObjectURL(u);ok(i);};i.onerror=()=>{URL.revokeObjectURL(u);no(new Error('Photo khul nahi payi'));};i.src=u;});}
 async function rbCamFiles(inp){
   const files=[...(inp.files||[])];inp.value='';
+  if(files.length===1){try{const im=await _rcLoad(files[0]);await _rcLensStart(im,im.naturalWidth,im.naturalHeight);}catch(e){_rcSt('❌ '+(e.message||e),'#fca5a5');}return;}
   for(let i=0;i<files.length;i++){
     try{const im=await _rcLoad(files[i]);await _rcRun(im,im.naturalWidth,im.naturalHeight,files.length>1?' ('+(i+1)+'/'+files.length+')':'');}
     catch(e){_rcSt('❌ '+(e.message||e),'#fca5a5');}
@@ -12475,7 +12648,7 @@ async function rbCamFiles(inp){
 async function rbCamShot(){
   const v=document.getElementById('rcVideo');
   if(!_rcStream||!v.videoWidth){toast('⚠️ Live camera ready nahi — 🖼 Gallery se photo lo','#f59e0b');return;}
-  await _rcRun(v,v.videoWidth,v.videoHeight,'');
+  await _rcLensStart(v,v.videoWidth,v.videoHeight); // photo freeze → Lens-style text select
 }
 async function rbCamOpen(){
   document.getElementById('rcModal').style.display='flex';
@@ -12497,7 +12670,7 @@ async function rbCamOpen(){
   }
 }
 function rbCamClose(){
-  _rcLoopOn=false;
+  _rcLoopOn=false;rbLensClose();
   if(_rcStream){_rcStream.getTracks().forEach(t=>t.stop());_rcStream=null;}
   const v=document.getElementById('rcVideo');if(v)v.srcObject=null;
   if(_rcWorker){try{_rcWorker.terminate();}catch(e){}_rcWorker=null;}
@@ -17573,7 +17746,7 @@ function siConfirmCancel(){
   <div style="background:#12121f;padding:10px 14px 14px;flex-shrink:0">
     <div id="rcStatus" style="min-height:16px;margin-bottom:6px;font-size:12px;font-weight:700;text-align:center;color:#c4b5fd"></div>
     <div style="display:grid;grid-template-columns:2fr 1fr;gap:8px;margin-bottom:8px">
-      <button onclick="rbCamShot()" style="padding:13px 8px;border:none;border-radius:12px;background:linear-gradient(135deg,#7c3aed,#6d28d9);color:#fff;font-size:14px;font-weight:900;cursor:pointer;font-family:'Outfit',sans-serif">📸 Photo Lo</button>
+      <button onclick="rbCamShot()" style="padding:13px 8px;border:none;border-radius:12px;background:linear-gradient(135deg,#7c3aed,#6d28d9);color:#fff;font-size:14px;font-weight:900;cursor:pointer;font-family:'Outfit',sans-serif">📸 Photo Lo (Text Select)</button>
       <button onclick="document.getElementById('rcFile').click()" style="padding:13px 8px;border:2px solid #4c4a6b;border-radius:12px;background:transparent;color:#ddd6fe;font-size:13px;font-weight:900;cursor:pointer;font-family:'Outfit',sans-serif">🖼 Gallery</button>
     </div>
     <input type="file" id="rcFile" accept="image/*" multiple onchange="rbCamFiles(this)" style="display:none">
@@ -17583,6 +17756,37 @@ function siConfirmCancel(){
       <label style="font-size:10px;font-weight:700;color:#9ca3af;display:flex;align-items:center;gap:5px"><input type="checkbox" id="rcRaw"> Filter off (sab text lao)</label></div>
       <button onclick="rbCamClear()" style="padding:11px 13px;border:none;border-radius:11px;background:rgba(255,255,255,.1);color:#fca5a5;font-size:12px;font-weight:800;cursor:pointer">🗑</button>
       <button id="rcAddBtn" onclick="rbCamAdd()" style="padding:11px 16px;border:none;border-radius:11px;background:linear-gradient(135deg,#16a34a,#15803d);color:#fff;font-size:13px;font-weight:900;cursor:pointer;font-family:'Outfit',sans-serif">✅ List me daalo</button>
+    </div>
+  </div>
+</div>
+
+<!-- ── Lens-style text select: photo me words par tap / ungli ghumao → Copy ── -->
+<div id="rcLens" style="display:none;position:fixed;inset:0;z-index:10040;background:#0b0b14;flex-direction:column;font-family:'Outfit','DM Sans',sans-serif">
+  <div style="background:#12121f;padding:12px 14px;display:flex;align-items:center;gap:10px;flex-shrink:0">
+    <button onclick="rbLensClose()" style="background:rgba(255,255,255,.1);border:none;color:#fff;font-size:17px;font-weight:800;width:36px;height:36px;border-radius:10px;cursor:pointer">←</button>
+    <div style="flex:1">
+      <div style="font-size:15px;font-weight:900;color:#fff">🔍 Text Select</div>
+      <div style="font-size:10px;font-weight:600;color:#9ca3af">Text par tap karo ya ungli ghumao — select ho jayega</div>
+    </div>
+    <div id="rcLensCnt" style="font-size:11px;font-weight:800;color:#93c5fd">Kuch select nahi</div>
+  </div>
+  <div style="flex:1;min-height:0;overflow:auto;background:#000;position:relative">
+    <div style="position:relative;width:100%">
+      <img id="rcLensImg" alt="" draggable="false" style="display:block;width:100%;height:auto;user-select:none;-webkit-user-select:none;-webkit-user-drag:none">
+      <div id="rcLensBoxes" onpointerdown="_rcLensDown(event)" onpointermove="_rcLensMove(event)" onpointerup="_rcLensUp()" onpointercancel="_rcLensUp()" style="position:absolute;inset:0"></div>
+    </div>
+    <div id="rcLensMsg" style="display:none;position:absolute;left:0;right:0;top:40%;padding:20px;text-align:center;color:#e5e7eb;font-size:13px;font-weight:700;pointer-events:none"></div>
+  </div>
+  <div style="background:#12121f;padding:10px 14px 14px;flex-shrink:0">
+    <textarea id="rcLensSel" placeholder="Select kiya hua text yahan aayega (har line me ek) — chaho to yahin edit kar lo" style="width:100%;height:78px;box-sizing:border-box;padding:9px 11px;border:2px solid #4c4a6b;border-radius:12px;background:#1a1a2e;color:#fff;font-family:'Fira Code',monospace;font-size:12px;font-weight:600;outline:none;resize:none"></textarea>
+    <div style="display:flex;gap:6px;margin-top:8px">
+      <button onclick="rbLensAll()" style="flex:1;padding:10px 4px;border:1px solid #4c4a6b;border-radius:10px;background:transparent;color:#ddd6fe;font-size:11px;font-weight:800;cursor:pointer">Sab select</button>
+      <button onclick="rbLensAwb()" style="flex:1.3;padding:10px 4px;border:1px solid #4c4a6b;border-radius:10px;background:transparent;color:#86efac;font-size:11px;font-weight:800;cursor:pointer">Sirf AWB jaise</button>
+      <button onclick="rbLensNone()" style="flex:.8;padding:10px 4px;border:1px solid #4c4a6b;border-radius:10px;background:transparent;color:#fca5a5;font-size:11px;font-weight:800;cursor:pointer">Clear</button>
+    </div>
+    <div style="display:grid;grid-template-columns:1fr 1.3fr;gap:8px;margin-top:8px">
+      <button onclick="rbLensCopy()" style="padding:13px 8px;border:none;border-radius:12px;background:linear-gradient(135deg,#2563eb,#1d4ed8);color:#fff;font-size:14px;font-weight:900;cursor:pointer;font-family:'Outfit',sans-serif">📋 Copy</button>
+      <button onclick="rbLensAdd()" style="padding:13px 8px;border:none;border-radius:12px;background:linear-gradient(135deg,#16a34a,#15803d);color:#fff;font-size:14px;font-weight:900;cursor:pointer;font-family:'Outfit',sans-serif">➕ List me daalo</button>
     </div>
   </div>
 </div>
