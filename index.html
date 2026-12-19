@@ -17801,7 +17801,7 @@ function siConfirmCancel(){
     </div>
   </div>
   <div style="flex:1;overflow-y:auto;-webkit-overflow-scrolling:touch;padding:12px 14px 80px">
-    <button onclick="rbCamOpen()" style="width:100%;padding:12px;margin-bottom:8px;border:2px dashed #a78bfa;border-radius:12px;background:#f5f3ff;color:#6d28d9;font-size:13px;font-weight:900;cursor:pointer;font-family:'Outfit',sans-serif">📷 Camera / Photo se AWB scan (text OCR)</button>
+    <button onclick="ssOpen()" style="width:100%;padding:12px;margin-bottom:8px;border:2px dashed #a78bfa;border-radius:12px;background:#f5f3ff;color:#6d28d9;font-size:13px;font-weight:900;cursor:pointer;font-family:'Outfit',sans-serif">🖼 Screenshots se AWB nikalo (OCR)</button>
     <textarea id="rbInput" oninput="rtoBulkCount()" placeholder="Yahan AWB paste karo — har line mein ek, ya space / comma se alag.&#10;(Order ID bhi chalega)&#10;&#10;FMPP1234567890&#10;FMPP1234567891&#10;..." style="width:100%;min-height:150px;box-sizing:border-box;padding:11px 12px;border:2px solid #ddd6fe;border-radius:12px;font-family:'Fira Code',monospace;font-size:12px;font-weight:600;color:#1a1a2e;outline:none;resize:vertical;background:#fff"></textarea>
     <div style="display:flex;align-items:center;justify-content:space-between;margin:6px 2px 10px">
       <span id="rbCount" style="font-size:11px;font-weight:700;color:#6b7280">0 unique AWB / Order ID</span>
@@ -17826,5 +17826,552 @@ function siConfirmCancel(){
     </div>
   </div>
 </div>
+<!-- ═══════════ BULK PKT ID — SCREENSHOT AWB SCAN (OCR) · drop-in module ═══════════
+     Sirf uploaded device screenshots (PNG/JPG/WEBP) se AWB nikalta hai. Camera / physical label barcode yahan use nahi hota.
+     Reuse karta hai: _ensureLib('tesseract'), _rbParse, _rbLookup, rtoBulkCount, idbOpen, idbCacheGet, toast, SUPABASE_ENABLED. -->
+<div id="ssModal" style="display:none;position:fixed;inset:0;z-index:10050;background:#f8f7ff;flex-direction:column;font-family:'Outfit','DM Sans',sans-serif">
+  <div style="background:#12121f;padding:12px 14px;display:flex;align-items:center;gap:10px;flex-shrink:0">
+    <button onclick="ssClose()" style="background:rgba(255,255,255,.1);border:none;color:#fff;font-size:17px;font-weight:800;width:36px;height:36px;border-radius:10px;cursor:pointer">←</button>
+    <div style="flex:1">
+      <div style="font-size:15px;font-weight:900;color:#fff">🖼 Screenshot se AWB</div>
+      <div style="font-size:10px;font-weight:600;color:#9ca3af">Sirf device screenshots — OCR se AWB / Tracking / Pkt ID</div>
+    </div>
+  </div>
+  <div style="flex:1;overflow-y:auto;-webkit-overflow-scrolling:touch;padding:12px 14px 90px">
+    <div id="ssDrop" style="border:2px dashed #a78bfa;border-radius:14px;background:#f5f3ff;padding:18px 12px;text-align:center;cursor:pointer" onclick="document.getElementById('ssFile').click()">
+      <div style="font-size:28px">🖼</div>
+      <div style="font-size:13px;font-weight:900;color:#6d28d9;margin-top:2px">Screenshots yahan drag &amp; drop karo</div>
+      <div style="font-size:10.5px;font-weight:700;color:#7c3aed;margin-top:3px">ya tap karke chuno · PNG / JPG / WEBP · ek saath kai</div>
+    </div>
+    <input type="file" id="ssFile" accept="image/png,image/jpeg,image/webp" multiple style="display:none" onchange="ssPick(this)">
+    <div style="display:flex;align-items:center;gap:10px;margin:8px 2px;flex-wrap:wrap">
+      <label style="font-size:10.5px;font-weight:700;color:#6b7280;display:flex;align-items:center;gap:5px"><input type="checkbox" id="ssHyphen"> Hyphen (-) AWB me rakho</label>
+      <span style="flex:1"></span>
+      <button onclick="ssClearAll()" style="background:none;border:none;color:#dc2626;font-size:11px;font-weight:800;cursor:pointer;font-family:'Outfit',sans-serif">🗑 Sab hatao</button>
+    </div>
+    <div id="ssStatus" style="display:none;margin:6px 0 10px;font-size:12px;font-weight:700;text-align:center;color:#6d28d9"></div>
+    <div id="ssResults" style="display:none">
+      <div id="ssChips" style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px"></div>
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:8px">
+        <button onclick="ssCopy()" style="padding:12px 6px;border:2px solid #ddd6fe;border-radius:12px;background:#fff;color:#6d28d9;font-size:12.5px;font-weight:900;cursor:pointer;font-family:'Outfit',sans-serif">📋 Copy</button>
+        <button onclick="ssCsv()" style="padding:12px 6px;border:2px solid #ddd6fe;border-radius:12px;background:#fff;color:#6d28d9;font-size:12.5px;font-weight:900;cursor:pointer;font-family:'Outfit',sans-serif">⬇️ CSV</button>
+        <button id="ssCloudBtn" onclick="ssCloud()" style="padding:12px 6px;border:none;border-radius:12px;background:linear-gradient(135deg,#7c3aed,#6d28d9);color:#fff;font-size:12.5px;font-weight:900;cursor:pointer;font-family:'Outfit',sans-serif">☁️ Cloud se Pkt ID</button>
+        <button onclick="ssToBulk()" style="padding:12px 6px;border:none;border-radius:12px;background:linear-gradient(135deg,#16a34a,#15803d);color:#fff;font-size:12.5px;font-weight:900;cursor:pointer;font-family:'Outfit',sans-serif">➡️ Bulk list me bhejo</button>
+      </div>
+      <div style="background:#fff;border:1.5px solid #e9e4ff;border-radius:12px;overflow:hidden;margin-bottom:14px">
+        <div style="overflow-x:auto"><table style="width:100%;border-collapse:collapse">
+          <thead><tr style="background:#f5f3ff"><th style="padding:8px;font-size:9px;font-weight:800;color:#7c3aed;text-align:left">#</th><th style="padding:8px;font-size:9px;font-weight:800;color:#7c3aed;text-align:left;text-transform:uppercase">AWB</th><th style="padding:8px;font-size:9px;font-weight:800;color:#7c3aed;text-align:left;text-transform:uppercase">Local check</th><th style="padding:8px;font-size:9px;font-weight:800;color:#7c3aed;text-align:left;text-transform:uppercase">Shot</th></tr></thead>
+          <tbody id="ssTbody"></tbody>
+        </table></div>
+      </div>
+    </div>
+    <div id="ssCards"></div>
+  </div>
+</div>
+
+<!-- ROI / manual crop -->
+<div id="ssRoi" style="display:none;position:fixed;inset:0;z-index:10060;background:#0b0b14;flex-direction:column;font-family:'Outfit','DM Sans',sans-serif">
+  <div style="background:#12121f;padding:12px 14px;flex-shrink:0">
+    <div style="font-size:15px;font-weight:900;color:#fff">✂️ Crop (optional)</div>
+    <div style="font-size:10px;font-weight:600;color:#9ca3af">Jis hisse me AWB hain wahan ungli / mouse se box kheencho</div>
+  </div>
+  <div style="flex:1;min-height:0;overflow:auto;display:flex;align-items:flex-start;justify-content:center;padding:8px">
+    <div id="ssRoiWrap" style="position:relative;display:inline-block;line-height:0">
+      <img id="ssRoiImg" alt="" draggable="false" style="max-width:100%;max-height:calc(100vh - 170px);display:block;user-select:none;-webkit-user-select:none">
+      <div id="ssRoiLayer" style="position:absolute;inset:0;touch-action:none;cursor:crosshair">
+        <div id="ssRoiBox" style="position:absolute;display:none;border:2px solid #22c55e;background:rgba(34,197,94,.18);box-shadow:0 0 0 9999px rgba(0,0,0,.45)"></div>
+      </div>
+    </div>
+  </div>
+  <div style="background:#12121f;padding:10px 14px 14px;flex-shrink:0;display:grid;grid-template-columns:1fr 1fr 1.6fr;gap:8px">
+    <button onclick="ssRoiCancel()" style="padding:12px 4px;border:1px solid #4c4a6b;border-radius:11px;background:transparent;color:#ddd6fe;font-size:12px;font-weight:800;cursor:pointer;font-family:'Outfit',sans-serif">Cancel</button>
+    <button onclick="ssRoiClear()" style="padding:12px 4px;border:1px solid #4c4a6b;border-radius:11px;background:transparent;color:#fca5a5;font-size:12px;font-weight:800;cursor:pointer;font-family:'Outfit',sans-serif">Crop hatao</button>
+    <button onclick="ssRoiApply()" style="padding:12px 4px;border:none;border-radius:11px;background:linear-gradient(135deg,#16a34a,#15803d);color:#fff;font-size:13px;font-weight:900;cursor:pointer;font-family:'Outfit',sans-serif">✅ Lagao + dobara OCR</button>
+  </div>
+</div>
+
+<script>
+(function(){
+'use strict';
+var root=typeof window!=='undefined'?window:globalThis;
+
+/* ───────────────────────── 1. EXTRACTION (pure functions) ───────────────────────── */
+// Strong courier formats (unanchored text me sirf yehi accept hote hain). App ke existing patterns se liye hain.
+var PATTERNS=[
+  /^VL\d{13}$/,                                              // Valmo
+  /^(?:FMP[A-Z]?|FMPC|FMPP|FMLM|FMMO|EKRT|EKMP)[A-Z0-9]{6,20}$/, // Meesho/Ekart style
+  /^1[34]\d{11,12}$/                                         // Delhivery / XpressBees (13-14 digit)
+];
+// Anchor labels. OCR kabhi "ID" ko "IO"/"1D" padh leta hai — tolerate.
+var ANCHOR_RE=/(AWB(?:\s*(?:NO|NUMBER|NUM))?|WAY\s*BILL(?:\s*(?:NO|NUMBER))?|TRACKING(?:\s*(?:ID|IO|1D|NO|NUMBER|NUM))?|PKT\s*(?:ID|IO|1D)|PACKET\s*(?:ID|IO|1D)|SHIPMENT\s*(?:ID|IO|1D|NO))/g;
+
+function fixTok(t,keepHyphen){
+  t=String(t||'').replace(/^-+|-+$/g,'');
+  if(!keepHyphen)t=t.replace(/-/g,'');
+  if(typeof root._rcFixAwb==='function'){try{t=root._rcFixAwb(t);}catch(e){}}  // 0VL.. icon-kachra / O→0 fixes (existing helper)
+  return t;
+}
+// Strict filter. anchored=true → label ke saath mila (thoda lenient). false → sirf known courier pattern.
+function isValid(t,anchored){
+  if(!t)return false;
+  var core=t.replace(/-/g,'');
+  var L=core.length;
+  if(L<8||L>(anchored?30:24))return false;
+  var digits=(core.match(/\d/g)||[]).length;
+  if(digits<6)return false;                                         // random UI labels / words
+  if(/^\d+$/.test(core)){
+    if(/^(?:91|0)?[6-9]\d{9}$/.test(core))return false;             // phone (+91 / 0 prefix bhi)
+    if(L===6)return false;                                          // PIN
+    if(/^(0[1-9]|[12]\d|3[01])(0[1-9]|1[0-2])(19|20)\d\d$/.test(core))return false;   // DDMMYYYY
+    if(/^(19|20)\d\d(0[1-9]|1[0-2])(0[1-9]|[12]\d|3[01])$/.test(core))return false;   // YYYYMMDD
+    if(/^20\d{12}$/.test(core))return false;                        // YYYYMMDDhhmmss
+    if(L===10&&/^1[5-9]/.test(core))return false;                   // epoch seconds
+    if(L===13&&/^1[5-9]/.test(core))return false;                   // epoch millis (2017-2033)
+    if(anchored)return L>=9&&L<=18;
+    return PATTERNS[2].test(core);
+  }
+  if(/^(19|20)\d{6,12}T?\d{0,6}Z?$/.test(core))return false;        // timestamp jaisa
+  if(/^\d{1,2}-\d{1,2}-\d{2,4}$/.test(t))return false;              // date with hyphen
+  for(var i=0;i<PATTERNS.length;i++)if(PATTERNS[i].test(core))return true;
+  if(!anchored)return false;                                        // bina label ke generic alnum accept nahi
+  return /^[A-Z]{0,6}\d[A-Z0-9]{7,}$/.test(core)&&digits/L>=0.5;
+}
+function tokens(line){return String(line||'').toUpperCase().split(/[^A-Z0-9-]+/).filter(Boolean);}
+function pickFrom(toks,keepHyphen,anchored){
+  for(var i=0;i<toks.length;i++){var t=fixTok(toks[i],keepHyphen);if(isValid(t,anchored))return t;}
+  for(var j=0;j+1<toks.length;j++){                                  // OCR ne AWB beech me tod diya ho ("VL 0012345678901")
+    var c=fixTok(toks[j]+toks[j+1],keepHyphen);if(isValid(c,anchored))return c;
+  }
+  return '';
+}
+// text → [{awb, how:'anchor'|'pattern', label}] (order of appearance, duplicates removed)
+function extract(text,opts){
+  opts=opts||{};var keep=!!opts.keepHyphen;
+  var lines=String(text||'').toUpperCase().split(/\r?\n/).map(function(s){return s.replace(/\s+/g,' ').trim();}).filter(Boolean);
+  var out=[],seen={};
+  function push(a,how,label){if(!a||seen[a])return;seen[a]=1;out.push({awb:a,how:how,label:label||''});}
+  // Pass 1 — anchor-first: label ke baad same line, nahi to agli 1-2 lines
+  for(var i=0;i<lines.length;i++){
+    ANCHOR_RE.lastIndex=0;var m;
+    while((m=ANCHOR_RE.exec(lines[i]))){
+      var rest=lines[i].slice(m.index+m[0].length);
+      var v=pickFrom(tokens(rest),keep,true);
+      for(var k=1;!v&&k<=2&&i+k<lines.length;k++){
+        ANCHOR_RE.lastIndex=ANCHOR_RE.lastIndex; // (no-op) next line me naya anchor ho to wahi handle karega
+        v=pickFrom(tokens(lines[i+k]),keep,true);
+      }
+      push(v,'anchor',m[1].replace(/\s+/g,' '));
+    }
+  }
+  // Pass 2 — bina label ke bhi: sirf known courier patterns (VL…, FMP…, 13/14-digit)
+  for(var a=0;a<lines.length;a++){
+    var tk=tokens(lines[a]);
+    for(var b=0;b<tk.length;b++){
+      var t=fixTok(tk[b],keep);
+      if(isValid(t,false)){push(t,'pattern','');continue;}
+      if(b+1<tk.length){var j=fixTok(tk[b]+tk[b+1],keep);if(isValid(j,false)){push(j,'pattern','');b++;}}
+    }
+  }
+  return out;
+}
+function parseList(s,keepHyphen){ // manual edit textarea → clean AWB list
+  var seen={},out=[];
+  String(s||'').toUpperCase().split(/[\s,;|]+/).forEach(function(t){
+    t=t.replace(/[^A-Z0-9-]/g,'').replace(/^-+|-+$/g,'');if(!keepHyphen)t=t.replace(/-/g,'');
+    if(t.length<4||seen[t])return;seen[t]=1;out.push(t);
+  });
+  return out;
+}
+root.SSX={extract:extract,isValid:isValid,parseList:parseList,PATTERNS:PATTERNS};
+
+/* ───────────────────────── 2. CANVAS PREPROCESSING ───────────────────────── */
+var MODES=[
+  {n:'Grayscale + Otsu',     thr:'otsu',     inv:'auto',boost:0},
+  {n:'Soft contrast',        thr:'none',     inv:'auto',boost:1},
+  {n:'Adaptive threshold',   thr:'adaptive', inv:'auto',boost:0},
+  {n:'Invert flip + Otsu',   thr:'otsu',     inv:'flip',boost:1}
+];
+function otsu(h,total){
+  var sum=0,i;for(i=0;i<256;i++)sum+=i*h[i];
+  var sB=0,wB=0,max=-1,thr=127;
+  for(var t=0;t<256;t++){wB+=h[t];if(!wB)continue;var wF=total-wB;if(!wF)break;sB+=t*h[t];
+    var mB=sB/wB,mF=(sum-sB)/wF,v=wB*wF*(mB-mF)*(mB-mF);if(v>max){max=v;thr=t;}}
+  return thr;
+}
+function loadImg(url){return new Promise(function(ok,no){var im=new Image();im.onload=function(){ok(im);};im.onerror=function(){no(new Error('Screenshot khul nahi payi'));};im.src=url;});}
+function mkCanvas(w,h){var c=document.createElement('canvas');c.width=w;c.height=h;return c;}
+
+// → array of canvases (lambi screenshot ko strips me todta hai taaki OCR accurate rahe)
+async function prep(item,attempt){
+  var mode=MODES[attempt%MODES.length];
+  var im=await loadImg(item.url);
+  var W=im.naturalWidth,H=im.naturalHeight;item.w=W;item.h=H;
+  var sx=0,sy=0,sw=W,sh=H;
+  if(item.roi){sx=Math.round(item.roi.x*W);sy=Math.round(item.roi.y*H);sw=Math.max(20,Math.round(item.roi.w*W));sh=Math.max(20,Math.round(item.roi.h*H));
+    if(sx+sw>W)sw=W-sx;if(sy+sh>H)sh=H-sy;}
+  var scale=sw<700?3:(sw<1600?2:1);                    // chhote screenshots upscale (2x/3x)
+  scale+=mode.boost;
+  while(sw*scale*sh*scale>12e6&&scale>1)scale-=0.5;     // mobile canvas limit
+  if(sw*scale*sh*scale>12e6)scale=Math.sqrt(12e6/(sw*sh));
+  var cw=Math.max(1,Math.round(sw*scale)),ch=Math.max(1,Math.round(sh*scale));
+  var c=mkCanvas(cw,ch),ctx=c.getContext('2d',{willReadFrequently:true});
+  ctx.imageSmoothingEnabled=true;ctx.imageSmoothingQuality='high';
+  ctx.fillStyle='#fff';ctx.fillRect(0,0,cw,ch);
+  ctx.drawImage(im,sx,sy,sw,sh,0,0,cw,ch);
+  var id=ctx.getImageData(0,0,cw,ch),d=id.data,n=cw*ch,g=new Uint8ClampedArray(n),hist=new Uint32Array(256),i,p,mean=0;
+  for(i=0,p=0;i<n;i++,p+=4){var v=(0.299*d[p]+0.587*d[p+1]+0.114*d[p+2])+0.5|0;g[i]=v;hist[v]++;mean+=v;}
+  mean/=n;
+  // contrast stretch (1% – 99%)
+  var lo=0,hi=255,acc=0;
+  for(i=0;i<256;i++){acc+=hist[i];if(acc>=n*0.01){lo=i;break;}}
+  acc=0;for(i=255;i>=0;i--){acc+=hist[i];if(acc>=n*0.01){hi=i;break;}}
+  if(hi-lo<30){lo=Math.max(0,lo-15);hi=Math.min(255,hi+15);}
+  var k=255/(hi-lo||1);
+  var dark=mean<110,inv=mode.inv==='auto'?dark:(mode.inv==='flip'?!dark:false);   // dark-mode UI → text ko kaala banao
+  hist.fill(0);
+  for(i=0;i<n;i++){var s=(g[i]-lo)*k;s=s<0?0:(s>255?255:s);if(inv)s=255-s;g[i]=s;hist[g[i]]++;}
+  if(mode.thr==='otsu'){
+    var th=otsu(hist,n);
+    for(i=0;i<n;i++)g[i]=g[i]>th?255:0;
+  }else if(mode.thr==='adaptive'){
+    var r=Math.max(8,Math.round(12*scale)),w1=cw+1,II=new Float64Array(w1*(ch+1)),x,y,row;
+    for(y=0;y<ch;y++){row=0;for(x=0;x<cw;x++){row+=g[y*cw+x];II[(y+1)*w1+x+1]=II[y*w1+x+1]+row;}}
+    var out=new Uint8ClampedArray(n);
+    for(y=0;y<ch;y++){var y0=Math.max(0,y-r),y1=Math.min(ch,y+r+1);
+      for(x=0;x<cw;x++){var x0=Math.max(0,x-r),x1=Math.min(cw,x+r+1);
+        var cnt=(x1-x0)*(y1-y0),sm=II[y1*w1+x1]-II[y0*w1+x1]-II[y1*w1+x0]+II[y0*w1+x0];
+        out[y*cw+x]=g[y*cw+x]>(sm/cnt-10)?255:0;}}
+    g=out;
+  }
+  for(i=0,p=0;i<n;i++,p+=4){d[p]=d[p+1]=d[p+2]=g[i];d[p+3]=255;}
+  ctx.putImageData(id,0,0);
+  // tall strip splitting
+  if(ch<=2400)return [c];
+  var tiles=[],TH=2000,OV=120;
+  for(var yy=0;yy<ch;yy+=TH-OV){
+    var hh=Math.min(TH,ch-yy),t=mkCanvas(cw,hh);t.getContext('2d').drawImage(c,0,yy,cw,hh,0,0,cw,hh);tiles.push(t);
+    if(yy+hh>=ch)break;
+  }
+  return tiles;
+}
+root.SSX.MODES=MODES;root.SSX.otsu=otsu;
+
+/* ───────────────────────── 3. TESSERACT (CDN + fallback) ───────────────────────── */
+var WL='ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-';
+var FALLBACK_URLS=[
+  'https://cdnjs.cloudflare.com/ajax/libs/tesseract.js/5.1.1/tesseract.min.js',
+  'https://unpkg.com/tesseract.js@5.1.1/dist/tesseract.min.js'
+];
+function loadScript(u){return new Promise(function(ok,no){var s=document.createElement('script');s.src=u;var to=setTimeout(function(){s.onload=s.onerror=null;no(new Error('timeout'));},15000);
+  s.onload=function(){clearTimeout(to);ok();};s.onerror=function(){clearTimeout(to);no(new Error('load fail'));};document.head.appendChild(s);});}
+async function loadTess(){
+  if(typeof Tesseract!=='undefined')return;
+  try{await _ensureLib('tesseract');}catch(e){}                       // existing config (jsdelivr)
+  if(typeof Tesseract!=='undefined')return;
+  for(var i=0;i<FALLBACK_URLS.length;i++){try{await loadScript(FALLBACK_URLS[i]);}catch(e){} if(typeof Tesseract!=='undefined')return;}
+  throw new Error('OCR library load nahi hui (internet / CDN check karo). Abhi bhi neeche AWB manually type kar sakte ho.');
+}
+
+/* ───────────────────────── 4. STATE + UI ───────────────────────── */
+var SS={items:[],seq:0,busy:false,worker:null,rows:[],ver:0,pending:false,roiId:null,roiSel:null,drag:null,cloudBusy:false};
+function $(id){return document.getElementById(id);}
+function esc(s){return String(s==null?'':s).replace(/[&<>"']/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c];});}
+function T(m,c,t){try{toast(m,c,t);}catch(e){}}
+function keepH(){var e=$('ssHyphen');return !!(e&&e.checked);}
+function find(id){for(var i=0;i<SS.items.length;i++)if(SS.items[i].id===id)return SS.items[i];return null;}
+function status(msg,color){var e=$('ssStatus');if(!e)return;e.style.display=msg?'block':'none';e.style.color=color||'#6d28d9';e.textContent=msg||'';}
+
+root.ssOpen=function(){var m=$('ssModal');m.style.display='flex';ssRender();};
+root.ssClose=function(){
+  $('ssModal').style.display='none';
+  if(!SS.busy&&SS.worker){try{SS.worker.terminate();}catch(e){}SS.worker=null;}
+};
+root.ssPick=function(inp){var f=[].slice.call(inp.files||[]);inp.value='';addFiles(f);};
+function okType(f){return /^image\/(png|jpe?g|webp)$/i.test(f.type||'')||/\.(png|jpe?g|webp)$/i.test(f.name||'');}
+function addFiles(files){
+  var added=0,skipped=0;
+  files.forEach(function(f){
+    if(!okType(f)||f.size>25*1024*1024||SS.items.length>=80){skipped++;return;}
+    var key=f.name+'|'+f.size+'|'+f.lastModified;
+    if(SS.items.some(function(x){return x.key===key;})){skipped++;return;}
+    SS.items.push({id:++SS.seq,key:key,name:f.name,file:f,url:URL.createObjectURL(f),status:'queued',awbs:[],raw:'',roi:null,attempt:0,edited:false,err:'',matched:0,w:0,h:0});
+    added++;
+  });
+  if(skipped)T('⚠️ '+skipped+' file skip hui (sirf PNG/JPG/WEBP, ≤25MB, duplicate nahi)','#f59e0b',3500);
+  if(added){ssRender();runQueue();}
+}
+root.ssClearAll=function(){
+  if(SS.busy){T('⚠️ OCR chal raha hai — thoda ruko','#f59e0b');return;}
+  SS.items.forEach(function(it){try{URL.revokeObjectURL(it.url);}catch(e){}});
+  SS.items=[];SS.rows=[];status('');ssRender();
+};
+root.ssRemove=function(id){
+  var it=find(id);if(!it)return;
+  if(it.status==='running'){T('⚠️ Ye abhi scan ho rahi hai','#f59e0b');return;}
+  try{URL.revokeObjectURL(it.url);}catch(e){}
+  SS.items=SS.items.filter(function(x){return x.id!==id;});recompute();
+};
+root.ssRetry=function(id){
+  var it=find(id);if(!it||it.status==='running')return;
+  it.attempt++;it.status='queued';it.err='';ssRender();runQueue();
+};
+root.ssEdit=function(id,val){
+  var it=find(id);if(!it)return;
+  it.awbs=parseList(val,keepH());it.edited=true;if(it.status==='error'||it.status==='queued')it.status='done';
+  recompute();
+};
+
+async function getWorker(psm){
+  await loadTess();
+  if(!SS.worker){
+    SS.worker=await Tesseract.createWorker('eng',1,Object.assign({logger:function(m){
+      if(m&&m.status==='recognizing text'&&SS.busy&&SS.curLabel)status(SS.curLabel+' · '+Math.round((m.progress||0)*100)+'%');
+    }},root._tessWorkerOpts||{}));
+  }
+  await SS.worker.setParameters({tessedit_char_whitelist:WL,tessedit_pageseg_mode:String(psm),preserve_interword_spaces:'1',user_defined_dpi:'300'});
+  return SS.worker;
+}
+async function runQueue(){
+  if(SS.busy)return;
+  SS.busy=true;
+  try{
+    for(;;){
+      var it=null,total=SS.items.length,idx=0;
+      for(var i=0;i<SS.items.length;i++)if(SS.items[i].status==='queued'){it=SS.items[i];idx=i+1;break;}
+      if(!it)break;
+      it.status='running';ssRenderCards();
+      SS.curLabel='🔍 Screenshot '+idx+'/'+total+' OCR ho rahi hai';status(SS.curLabel);
+      try{
+        var tiles=await prep(it,it.attempt);
+        var w=await getWorker(it.attempt%2===0?6:11);
+        var text='';
+        for(var t=0;t<tiles.length;t++){var r=await w.recognize(tiles[t]);text+='\n'+((r&&r.data&&r.data.text)||'');}
+        it.raw=text;
+        it.awbs=extract(text,{keepHyphen:keepH()}).map(function(x){return x.awb;});
+        it.edited=false;it.status='done';
+      }catch(e){
+        it.status='error';it.err=(e&&e.message)||String(e);
+        if(/OCR library/.test(it.err)){
+          SS.items.forEach(function(x){if(x.status==='queued'){x.status='error';x.err=it.err;}});
+        }
+      }
+      await recompute(true);
+    }
+  }finally{
+    SS.busy=false;SS.curLabel='';status('');
+    await recompute();
+    if(SS.pending){SS.pending=false;ssRenderCards();}
+  }
+}
+
+/* ── IndexedDB check ── */
+async function idbSnapshot(){
+  var s={returns:new Map(),cancels:new Map(),disp:new Map(),orders:new Map(),err:''};
+  try{
+    var db=await idbOpen();
+    for(var si=0;si<2;si++){
+      var st=si?'cancels':'returns';
+      var rows=await _idbWithTimeout(new Promise(function(res){var r=db.transaction(st,'readonly').objectStore(st).getAll();r.onsuccess=function(){res(r.result||[]);};r.onerror=function(){res([]);};}),4000,'ss_'+st);
+      rows.forEach(function(r){var k=String(r.awb||'').toUpperCase();if(k)s[st].set(k,r);});
+    }
+  }catch(e){s.err=(e&&e.message)||'IDB error';}
+  var disp=null;
+  try{if(typeof dispatchData!=='undefined'&&dispatchData&&dispatchData.length)disp=dispatchData;}catch(e){}
+  if(!disp){try{disp=await idbCacheGet('dispatch_data',true);}catch(e){}}
+  (disp||[]).forEach(function(d){
+    var k=String(d.orderId||d.order_id||'').toUpperCase(),p=String(d.packetId||d.packet_id||'').trim();
+    if(!k||!p)return;var a=s.disp.get(k)||[];if(a.indexOf(p)<0)a.push(p);s.disp.set(k,a);
+  });
+  try{if(typeof lOrders!=='undefined'&&lOrders&&lOrders.length)lOrders.forEach(function(o){var k=String(o.awb||'').toUpperCase();if(k)s.orders.set(k,o);});}catch(e){}
+  return s;
+}
+function idbCheck(awb,snap){
+  var ret=snap.returns.get(awb),can=snap.cancels.get(awb),ord=snap.orders.get(awb);
+  var oid=(ret&&(ret.order_id||ret.orderId))||(ord&&(ord.orderId||ord.order_id))||(can&&(can.order_id||can.orderId))||'';
+  var pk=(oid&&snap.disp.get(String(oid).toUpperCase()))||snap.disp.get(awb)||[];
+  var tags=[];
+  if(pk.length)tags.push('pkt');if(ret)tags.push('rto');if(can)tags.push('cancel');if(ord&&!ret&&!can&&!pk.length)tags.push('order');
+  return {tags:tags,orderId:oid,packetIds:pk.slice(),matched:tags.length>0};
+}
+async function recompute(quick){
+  var my=++SS.ver;
+  var map=new Map(),order=[];
+  SS.items.forEach(function(it,i){
+    it.awbs.forEach(function(a){
+      var r=map.get(a);
+      if(!r){r={awb:a,shots:[i+1],dupes:0,idb:null,cloud:false};map.set(a,r);order.push(r);}
+      else{r.dupes++;if(r.shots.indexOf(i+1)<0)r.shots.push(i+1);}
+    });
+  });
+  var snap=await idbSnapshot();
+  if(my!==SS.ver)return;                                   // naya recompute chal pada
+  var prev={};SS.rows.forEach(function(r){if(r.cloud)prev[r.awb]=r.idb;});
+  order.forEach(function(r){r.idb=prev[r.awb]||idbCheck(r.awb,snap);if(prev[r.awb])r.cloud=true;});
+  SS.rows=order;SS.snapErr=snap.err;
+  SS.items.forEach(function(it){it.matched=it.awbs.filter(function(a){return map.get(a).idb.matched;}).length;});
+  ssRender();
+}
+
+/* ── rendering ── */
+var TAGS={pkt:['✅ Pkt ID','#dcfce7','#166534'],rto:['↩️ RTO scanned','#dbeafe','#1e40af'],cancel:['❌ Cancel','#fee2e2','#991b1b'],order:['📦 Order (local)','#ede9fe','#5b21b6']};
+function tag(k){var t=TAGS[k];return '<span style="background:'+t[1]+';color:'+t[2]+';border-radius:5px;padding:2px 6px;font-size:9.5px;font-weight:900;display:inline-block;margin:1px 2px 1px 0">'+t[0]+'</span>';}
+function ssRender(){ssRenderTable();ssRenderCards();}
+function ssRenderTable(){
+  var R=SS.rows,box=$('ssResults');if(!box)return;
+  if(!R.length){box.style.display='none';return;}
+  var dupes=0;R.forEach(function(r){dupes+=r.dupes;});
+  var m=R.filter(function(r){return r.idb&&r.idb.matched;}).length,pk=R.filter(function(r){return r.idb&&r.idb.packetIds.length;}).length;
+  function chip(t,bg,fg){return '<span style="background:'+bg+';color:'+fg+';border-radius:20px;padding:5px 11px;font-size:11px;font-weight:800">'+t+'</span>';}
+  $('ssChips').innerHTML=chip('Unique AWB '+R.length,'#ede9fe','#5b21b6')+(dupes?chip('🔁 '+dupes+' duplicate hata diye','#f3f4f6','#4b5563'):'')+
+    chip('Local match '+m,'#dcfce7','#166534')+chip('Pkt ID mila '+pk,'#dcfce7','#166534')+(R.length-m?chip('Local me nahi '+(R.length-m),'#fef3c7','#92400e'):'')+
+    (SS.snapErr?chip('⚠️ IDB: '+esc(SS.snapErr),'#fee2e2','#991b1b'):'');
+  $('ssTbody').innerHTML=R.map(function(r,i){
+    var d=r.idb,b=d.tags.map(tag).join('')||'<span style="color:#d97706;font-size:10px;font-weight:800">Local me nahi</span>';
+    var pk=d.packetIds.length?'<div style="margin-top:2px">'+d.packetIds.map(function(p){return '<span style="background:#dcfce7;color:#166534;border-radius:5px;padding:2px 6px;font-weight:900;font-size:10px;display:inline-block;word-break:break-all">'+esc(p)+'</span>';}).join(' ')+(r.cloud?' <span style="font-size:9px;color:#6d28d9;font-weight:800">☁️</span>':'')+'</div>':'';
+    return '<tr style="border-bottom:1px solid #f3f0ff;'+(i%2?'background:#faf9ff':'')+'"><td style="padding:7px 8px;font-size:10px;color:#9ca3af;font-weight:700">'+(i+1)+'</td>'+
+      '<td style="padding:7px 8px;font-family:\'Fira Code\',monospace;font-size:10px;font-weight:700;color:#d97706;word-break:break-all">'+esc(r.awb)+'</td>'+
+      '<td style="padding:7px 8px">'+b+pk+(d.orderId?'<div style="font-size:9px;color:#6b7280;font-weight:600;word-break:break-all">'+esc(d.orderId)+'</div>':'')+'</td>'+
+      '<td style="padding:7px 8px;font-size:10px;color:#6b7280;font-weight:700">'+r.shots.join(', ')+(r.dupes?' <span style="color:#9ca3af">(×'+(r.dupes+1)+')</span>':'')+'</td></tr>';
+  }).join('');
+  box.style.display='block';
+}
+function ssRenderCards(){
+  var box=$('ssCards');if(!box)return;
+  var ae=document.activeElement;
+  if(ae&&ae.tagName==='TEXTAREA'&&box.contains(ae)&&SS.busy){SS.pending=true;return;}   // typing ke beech re-render nahi
+  if(!SS.items.length){box.innerHTML='';return;}
+  box.innerHTML='<div style="font-size:10px;font-weight:800;color:#7c3aed;text-transform:uppercase;margin:4px 2px 8px">Screenshots ('+SS.items.length+')</div>'+SS.items.map(function(it,i){
+    var badge,border,bad=false;
+    if(it.status==='queued'){badge='⏳ Queue me';border='#ddd6fe';}
+    else if(it.status==='running'){badge='🔄 OCR chal raha hai…';border='#a78bfa';}
+    else if(it.status==='error'){badge='❌ '+esc(it.err||'Error');border='#fca5a5';bad=true;}
+    else if(!it.awbs.length){badge='⚠️ Koi AWB nahi mila — crop / retry / manual edit karo';border='#fcd34d';bad=true;}
+    else if(it.matched<it.awbs.length){badge='⚠️ '+it.matched+'/'+it.awbs.length+' local match — baaki unmatched';border='#fcd34d';bad=true;}
+    else{badge='✅ '+it.awbs.length+' AWB · sab local match';border='#bbf7d0';}
+    var b='font-size:11px;font-weight:800;border-radius:9px;padding:8px 6px;cursor:pointer;font-family:\'Outfit\',sans-serif;';
+    return '<div style="background:#fff;border:2px solid '+border+';border-radius:12px;padding:8px;margin-bottom:10px">'+
+      '<div style="display:flex;gap:10px;align-items:flex-start">'+
+        '<img src="'+it.url+'" alt="" style="width:64px;height:92px;object-fit:cover;object-position:top;border-radius:8px;border:1px solid #e5e7eb;flex-shrink:0;background:#f3f4f6">'+
+        '<div style="flex:1;min-width:0">'+
+          '<div style="font-size:11px;font-weight:900;color:#1a1a2e;word-break:break-all">#'+(i+1)+' · '+esc(it.name)+'</div>'+
+          '<div style="font-size:10px;font-weight:600;color:#6b7280;margin:2px 0">'+(it.w?it.w+'×'+it.h+' · ':'')+'Try '+(it.attempt+1)+' ('+MODES[it.attempt%MODES.length].n+')'+(it.roi?' · ✂️ crop':'')+(it.edited?' · ✏️ edited':'')+'</div>'+
+          '<div style="font-size:11px;font-weight:800;color:'+(bad?'#b45309':'#374151')+'">'+badge+'</div>'+
+          '<div style="display:flex;gap:6px;margin-top:6px">'+
+            '<button onclick="ssRoiOpen('+it.id+')" style="'+b+'border:1.5px solid #ddd6fe;background:#f5f3ff;color:#6d28d9">✂️ Crop</button>'+
+            '<button onclick="ssRetry('+it.id+')" style="'+b+'border:1.5px solid #ddd6fe;background:#f5f3ff;color:#6d28d9">🔁 Retry</button>'+
+            '<button onclick="ssRemove('+it.id+')" style="'+b+'border:1.5px solid #fecaca;background:#fff;color:#dc2626">🗑</button>'+
+          '</div>'+
+        '</div>'+
+      '</div>'+
+      '<details'+(bad||it.status==='error'?' open':'')+' style="margin-top:8px"><summary style="font-size:10.5px;font-weight:800;color:#7c3aed;cursor:pointer">✏️ AWB edit karo (har line me ek)</summary>'+
+        '<textarea onchange="ssEdit('+it.id+',this.value)" placeholder="AWB yahan type / paste karo" style="width:100%;min-height:64px;box-sizing:border-box;margin-top:6px;padding:8px 10px;border:2px solid #ddd6fe;border-radius:10px;font-family:\'Fira Code\',monospace;font-size:11.5px;font-weight:700;color:#1a1a2e;resize:vertical">'+esc(it.awbs.join('\n'))+'</textarea>'+
+      '</details></div>';
+  }).join('');
+}
+
+/* ── export / actions ── */
+function rowsText(){return SS.rows.map(function(r){return r.awb+'\t'+r.idb.packetIds.join(', ');}).join('\n');}
+root.ssCopy=function(){
+  if(!SS.rows.length)return;var txt=rowsText();
+  var done=function(){T('📋 Copy ho gaya (AWB ⇥ Pkt ID)','#059669');};
+  var fb=function(){var t=document.createElement('textarea');t.value=txt;t.style.cssText='position:fixed;opacity:0';document.body.appendChild(t);t.select();try{document.execCommand('copy');done();}catch(e){T('❌ Copy nahi hua','#dc2626');}t.remove();};
+  if(navigator.clipboard&&navigator.clipboard.writeText)navigator.clipboard.writeText(txt).then(done).catch(fb);else fb();
+};
+function csvCell(v){v=String(v==null?'':v);return /[",\n]/.test(v)?'"'+v.replace(/"/g,'""')+'"':v;}
+root.ssCsv=function(){
+  if(!SS.rows.length)return;
+  var head=['AWB','Local status','Pkt ID','Order ID','Screenshots','Times seen'];
+  var lines=[head.join(',')].concat(SS.rows.map(function(r){
+    var lab={pkt:'Pkt ID',rto:'RTO scanned',cancel:'Cancel',order:'Order (local)'};
+    var st=r.idb.tags.map(function(t){return lab[t];}).join(' + ')||'Local me nahi';
+    return [r.awb,st,r.idb.packetIds.join(' | '),r.idb.orderId,r.shots.join(' '),r.dupes+1].map(csvCell).join(',');
+  }));
+  var blob=new Blob(['\ufeff'+lines.join('\r\n')],{type:'text/csv;charset=utf-8'});
+  var u=URL.createObjectURL(blob),a=document.createElement('a');a.href=u;
+  a.download='Screenshot_AWB_'+(typeof getTodayStr==='function'?getTodayStr():new Date().toISOString().slice(0,10))+'.csv';
+  document.body.appendChild(a);a.click();a.remove();setTimeout(function(){URL.revokeObjectURL(u);},60000);
+  T('⬇️ CSV download ho gayi','#059669');
+};
+root.ssToBulk=function(){
+  if(!SS.rows.length){T('⚠️ Pehle screenshots scan karo','#f59e0b');return;}
+  var inp=$('rbInput');if(!inp)return;
+  var have={};_rbParse(inp.value).list.forEach(function(x){have[x]=1;});
+  var fresh=SS.rows.map(function(r){return r.awb;}).filter(function(a){return !have[a];});
+  inp.value=(inp.value.trim()?inp.value.trim()+'\n':'')+fresh.join('\n');
+  rtoBulkCount();ssClose();
+  T('✅ '+fresh.length+' AWB Bulk list me add hue — ab "🔍 Pkt ID Nikalo" dabao','#059669',3500);
+};
+root.ssCloud=async function(){
+  if(SS.cloudBusy)return;
+  if(typeof SUPABASE_ENABLED==='undefined'||!SUPABASE_ENABLED){T('⚠️ Cloud (Supabase) off hai','#dc2626',3500);return;}
+  var todo=SS.rows.filter(function(r){return !r.idb.packetIds.length;});
+  if(!todo.length){T('✅ Sabka Pkt ID local me mil chuka hai','#15803d');return;}
+  SS.cloudBusy=true;var btn=$('ssCloudBtn'),old=btn.textContent;btn.disabled=true;btn.style.opacity='.6';btn.textContent='⏳ Cloud...';
+  try{
+    var res=await _rbLookup(todo.map(function(r){return r.awb;}),function(m){status(m);});
+    var by={};res.forEach(function(x){by[x.input]=x;});
+    var hit=0;
+    SS.rows.forEach(function(r){var x=by[r.awb];if(!x)return;
+      if(x.packetIds.length||x.orderId){
+        var tags=r.idb.tags.slice();if(x.packetIds.length&&tags.indexOf('pkt')<0){tags.unshift('pkt');hit++;}else if(x.orderId&&!tags.length)tags.push('order');
+        r.idb={tags:tags,orderId:x.orderId||r.idb.orderId,packetIds:x.packetIds.length?x.packetIds:r.idb.packetIds,matched:true};r.cloud=true;}
+    });
+    status('');
+    SS.items.forEach(function(it){it.matched=it.awbs.filter(function(a){var r=SS.rows.filter(function(q){return q.awb===a;})[0];return r&&r.idb.matched;}).length;});
+    ssRender();T('☁️ Cloud se '+hit+' naye Pkt ID mile','#7c3aed',3000);
+  }catch(e){status('❌ '+((e&&e.message)||e),'#dc2626');}
+  finally{SS.cloudBusy=false;btn.disabled=false;btn.style.opacity='1';btn.textContent=old;}
+};
+
+/* ── ROI crop editor ── */
+function drawSel(){
+  var b=$('ssRoiBox'),s=SS.roiSel;
+  if(!s||s.w<=0||s.h<=0){b.style.display='none';return;}
+  b.style.display='block';b.style.left=(s.x*100)+'%';b.style.top=(s.y*100)+'%';b.style.width=(s.w*100)+'%';b.style.height=(s.h*100)+'%';
+}
+root.ssRoiOpen=function(id){
+  var it=find(id);if(!it||it.status==='running')return;
+  SS.roiId=id;SS.roiSel=it.roi?{x:it.roi.x,y:it.roi.y,w:it.roi.w,h:it.roi.h}:null;
+  $('ssRoiImg').src=it.url;$('ssRoi').style.display='flex';drawSel();
+};
+root.ssRoiCancel=function(){$('ssRoi').style.display='none';SS.roiId=null;};
+root.ssRoiClear=function(){SS.roiSel=null;drawSel();};
+root.ssRoiApply=function(){
+  var it=find(SS.roiId);$('ssRoi').style.display='none';if(!it)return;
+  var s=SS.roiSel;it.roi=(s&&s.w>0.02&&s.h>0.02)?s:null;it.attempt=0;it.status='queued';it.err='';SS.roiId=null;ssRender();runQueue();
+};
+function pt(e){var r=$('ssRoiImg').getBoundingClientRect();return {x:Math.min(1,Math.max(0,(e.clientX-r.left)/r.width)),y:Math.min(1,Math.max(0,(e.clientY-r.top)/r.height))};}
+function bindRoi(){
+  var L=$('ssRoiLayer');if(!L||L._b)return;L._b=1;
+  L.addEventListener('pointerdown',function(e){e.preventDefault();try{L.setPointerCapture(e.pointerId);}catch(x){}SS.drag=pt(e);SS.roiSel={x:SS.drag.x,y:SS.drag.y,w:0,h:0};drawSel();});
+  L.addEventListener('pointermove',function(e){if(!SS.drag)return;var p=pt(e);SS.roiSel={x:Math.min(SS.drag.x,p.x),y:Math.min(SS.drag.y,p.y),w:Math.abs(p.x-SS.drag.x),h:Math.abs(p.y-SS.drag.y)};drawSel();});
+  var up=function(){if(!SS.drag)return;SS.drag=null;if(SS.roiSel&&(SS.roiSel.w<0.02||SS.roiSel.h<0.02))SS.roiSel=null;drawSel();};
+  L.addEventListener('pointerup',up);L.addEventListener('pointercancel',up);
+}
+
+/* ── drag & drop + paste ── */
+function bindDrop(){
+  var z=$('ssDrop');if(!z||z._b)return;z._b=1;
+  var on=function(v){z.style.background=v?'#ede9fe':'#f5f3ff';z.style.borderColor=v?'#7c3aed':'#a78bfa';};
+  ['dragenter','dragover'].forEach(function(n){z.addEventListener(n,function(e){e.preventDefault();on(true);});});
+  ['dragleave','dragend'].forEach(function(n){z.addEventListener(n,function(){on(false);});});
+  z.addEventListener('drop',function(e){e.preventDefault();on(false);addFiles([].slice.call((e.dataTransfer&&e.dataTransfer.files)||[]));});
+  // poore modal par galti se drop karne par browser image khol deta hai — roko
+  var m=$('ssModal');
+  m.addEventListener('dragover',function(e){e.preventDefault();});
+  m.addEventListener('drop',function(e){e.preventDefault();addFiles([].slice.call((e.dataTransfer&&e.dataTransfer.files)||[]));});
+  document.addEventListener('paste',function(e){
+    if($('ssModal').style.display==='none')return;
+    var fs=[].slice.call((e.clipboardData&&e.clipboardData.files)||[]);if(fs.length){addFiles(fs);}
+  });
+}
+function init(){bindDrop();bindRoi();}
+if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',init);else init();
+
+// Purana camera / label-scan entry point ab screenshot scanner kholta hai (camera nahi chalta).
+root.rbCamOpen=function(){root.ssOpen();};
+})();
+</script>
+
 </body>
 </html>
