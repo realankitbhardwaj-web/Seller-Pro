@@ -12587,6 +12587,28 @@ async function _rcLensStart(src,w,h){
   }finally{_rcBusy=false;}
 }
 // ── Barcode / QR (BarcodeDetector): ek frame me kai codes ek saath, aur OCR se kai guna fast + accurate ──
+let _rcZX=null;
+function _rcZxDecode(src){
+  if(typeof ZXing==='undefined')return [];
+  try{
+    if(!_rcZX){
+      const h=new Map(),BF=ZXing.BarcodeFormat;
+      h.set(ZXing.DecodeHintType.POSSIBLE_FORMATS,[BF.CODE_128,BF.CODE_39,BF.EAN_13,BF.ITF,BF.CODABAR]);
+      h.set(ZXing.DecodeHintType.TRY_HARDER,true);
+      _rcZX=new ZXing.MultiFormatReader();_rcZX.setHints(h);
+    }
+    const w=src.videoWidth||src.naturalWidth||src.width,H=src.videoHeight||src.naturalHeight||src.height;
+    const k=w>1280?1280/w:1,c=document.createElement('canvas');
+    c.width=Math.round(w*k);c.height=Math.round(H*k);
+    const g=c.getContext('2d',{willReadFrequently:true});
+    g.drawImage(src,0,0,c.width,c.height);
+    const d=g.getImageData(0,0,c.width,c.height).data,n=c.width*c.height,lum=new Uint8ClampedArray(n);
+    for(let i=0,j=0;i<n;i++,j+=4)lum[i]=(d[j]*306+d[j+1]*601+d[j+2]*117)>>10;
+    const s=new ZXing.RGBLuminanceSource(lum,c.width,c.height);
+    const r=_rcZX.decode(new ZXing.BinaryBitmap(new ZXing.HybridBinarizer(s)));
+    return [r.getText()];
+  }catch(e){return [];}   // frame me barcode nahi mila = normal
+}
 let _rcBD=null;
 async function _rcBarcodes(src,raw){
   try{
@@ -12598,9 +12620,15 @@ async function _rcBarcodes(src,raw){
         _rcBD=new BarcodeDetector(f.length?{formats:f}:undefined);
       }
     }
-    if(!_rcBD)return [];
-    const bc=await _rcBD.detect(src),out=[];
-    bc.forEach(b=>{_rcCodes(b.rawValue,raw).forEach(x=>out.push(x));});
+    let vals=[];
+    if(_rcBD){
+      (await _rcBD.detect(src)).forEach(b=>vals.push(b.rawValue));
+    }else{
+      if(typeof ZXing==='undefined')_ensureLib('zxing').catch(()=>{});  // fallback library load
+      vals=_rcZxDecode(src);
+    }
+    const out=[];
+    vals.forEach(v=>_rcCodes(v,raw).forEach(x=>out.push(x)));
     return out;
   }catch(e){return [];}
 }
@@ -12611,19 +12639,17 @@ function rbCamAutoToggle(cb){
   if(_rcAuto){_rcLoop();}
   else{_rcLoopOn=false;_rcSt('Auto scan band — "📸 Photo Lo" se scan karo');}
 }
+let _rcLoopId=0;
 async function _rcLoop(){
-  if(_rcLoopOn)return;
-  _rcLoopOn=true;
+  const id=++_rcLoopId;_rcLoopOn=true;                       // naya loop purane ko apne aap band kar deta hai
   const v=document.getElementById('rcVideo'),modal=document.getElementById('rcModal');
   _rcSt('🔴 Live scan chal raha hai — label ko camera ke saamne seedha rakho','#86efac');
-  while(_rcLoopOn&&_rcAuto&&_rcStream&&modal.style.display!=='none'){
+  while(id===_rcLoopId&&_rcLoopOn&&_rcAuto&&_rcStream&&modal.style.display!=='none'){
     try{
       if(v.videoWidth&&v.readyState>=2&&!_rcBusy&&!_rcLensOpen){
         const raw=document.getElementById('rcRaw').checked;
-        // 1) Barcode — har ~0.3 sec, ek frame me jitne bhi hon
-        _rcAddCodes(await _rcBarcodes(v,raw));
-        // 2) OCR — har ~2 sec (bhaari kaam, isliye kam baar)
-        if(Date.now()-_rcLastOcr>2000&&!_rcBusy){
+        _rcAddCodes(await _rcBarcodes(v,raw));               // barcode: har ~0.3 sec
+        if(Date.now()-_rcLastOcr>2000&&!_rcBusy){            // OCR: har ~2 sec
           _rcBusy=true;_rcLastOcr=Date.now();
           try{
             const c=_rcPrep(v,v.videoWidth,v.videoHeight,1500);
@@ -12634,7 +12660,7 @@ async function _rcLoop(){
     }catch(e){}
     await new Promise(r=>setTimeout(r,300));
   }
-  _rcLoopOn=false;
+  if(id===_rcLoopId)_rcLoopOn=false;
 }
 function _rcLoad(f){return new Promise((ok,no)=>{const u=URL.createObjectURL(f),i=new Image();i.onload=()=>{URL.revokeObjectURL(u);ok(i);};i.onerror=()=>{URL.revokeObjectURL(u);no(new Error('Photo khul nahi payi'));};i.src=u;});}
 async function rbCamFiles(inp){
@@ -12648,8 +12674,18 @@ async function rbCamFiles(inp){
 async function rbCamShot(){
   const v=document.getElementById('rcVideo');
   if(!_rcStream||!v.videoWidth){toast('⚠️ Live camera ready nahi — 🖼 Gallery se photo lo','#f59e0b');return;}
-  await _rcLensStart(v,v.videoWidth,v.videoHeight); // photo freeze → Lens-style text select
+  _rcLoopOn=false;                                           // live loop rok do
+  for(let i=0;i<40&&_rcBusy;i++)await new Promise(r=>setTimeout(r,200)); // chal rahe OCR ke khatam hone ka wait (max 8s)
+  await _rcLensStart(v,v.videoWidth,v.videoHeight);
 }
+/* Lens screen ke "←" button ke liye naya function jodo (live scan wapas chalu karta hai) */
+function rbLensBack(){
+  rbLensClose();
+  const m=document.getElementById('rcModal');
+  if(_rcAuto&&_rcStream&&m&&m.style.display!=='none')_rcLoop();
+}
+/* HTML me rcLens ke header wale back button ka onclick="rbLensClose()" ko  onclick="rbLensBack()"  kar do
+   (sirf wahi ek button — rbLensClose ko baaki jagah waisa hi rehne do) */
 async function rbCamOpen(){
   document.getElementById('rcModal').style.display='flex';
   rbCamCount();_rcSt('');
@@ -17763,7 +17799,7 @@ function siConfirmCancel(){
 <!-- ── Lens-style text select: photo me words par tap / ungli ghumao → Copy ── -->
 <div id="rcLens" style="display:none;position:fixed;inset:0;z-index:10040;background:#0b0b14;flex-direction:column;font-family:'Outfit','DM Sans',sans-serif">
   <div style="background:#12121f;padding:12px 14px;display:flex;align-items:center;gap:10px;flex-shrink:0">
-    <button onclick="rbLensClose()" style="background:rgba(255,255,255,.1);border:none;color:#fff;font-size:17px;font-weight:800;width:36px;height:36px;border-radius:10px;cursor:pointer">←</button>
+    <button onclick="rbLensBack()" style="background:rgba(255,255,255,.1);border:none;color:#fff;font-size:17px;font-weight:800;width:36px;height:36px;border-radius:10px;cursor:pointer">←</button>
     <div style="flex:1">
       <div style="font-size:15px;font-weight:900;color:#fff">🔍 Text Select</div>
       <div style="font-size:10px;font-weight:600;color:#9ca3af">Text par tap karo ya ungli ghumao — select ho jayega</div>
