@@ -12373,9 +12373,11 @@ function _rcFixAwb(t){
   const dig=x=>x.replace(/[OQD]/g,'0').replace(/[IL|]/g,'1').replace(/S/g,'5').replace(/B/g,'8').replace(/Z/g,'2');
   for(let i=t.indexOf('VL');i!==-1;i=t.indexOf('VL',i+1)){
     const tail=t.slice(i+2);
-    if(!/^[0-9OQDILSBZ|]{11,15}$/.test(tail))continue;
+    if(!/^[0-9OQDILSBZ|]{11,16}$/.test(tail))continue;
     const d=dig(tail);
-    if(/^\d+$/.test(d))return 'VL'+(d.length>13?d.slice(0,13):d);
+    // FIX: OCR kabhi AWB ke aage 1 extra char (O/0, icon) chipka deta hai (VLO0086385428305). Pehle d.slice(0,13) se
+    // AWB ka AAKHRI digit kat jaata tha (galat AWB, bina error ke). Ab extra char LEFT se hatate hain (last 13 digit rakhte hain).
+    if(/^\d+$/.test(d))return 'VL'+(d.length>13?d.slice(-13):d);
   }
   // Delhivery / XpressBees: sirf digits, 13 ya 14 digit, 13/14 se shuru. Aage icon ka 1-2 extra char chipka ho to hata do.
   if(/^[0-9OQDILSBZ|]{13,16}$/.test(t)){
@@ -12551,10 +12553,13 @@ function rbLensAdd(){
   const inp=document.getElementById('rbInput'),have=new Set(_rbParse(inp.value).list),fresh=add.filter(x=>!have.has(x));
   inp.value=(inp.value.trim()?inp.value.trim()+'\n':'')+fresh.join('\n');
   rtoBulkCount();
+  const _msg='✅ '+fresh.length+' AWB list mein add hue'+(add.length>fresh.length?' ('+(add.length-fresh.length)+' pehle se the)':'');
+  if(_rcLensQ.length){toast(_msg+' — agli photo khul rahi hai','#059669',2500);_rcLensNext();return;}
   rbLensClose();rbCamClose();
-  toast('✅ '+fresh.length+' AWB list mein add hue'+(add.length>fresh.length?' ('+(add.length-fresh.length)+' pehle se the)':''),'#059669',3000);
+  toast(_msg,'#059669',3000);
 }
 function rbLensClose(){
+  _rcLensQ=[];_rcLensQN=0;try{_rcLensUI();}catch(e){}
   _rcLensOpen=false;_rcDrag=null;
   const l=document.getElementById('rcLens');if(l)l.style.display='none';
   const b=document.getElementById('rcLensBoxes');if(b)b.innerHTML='';
@@ -12663,13 +12668,32 @@ async function _rcLoop(){
   if(id===_rcLoopId)_rcLoopOn=false;
 }
 function _rcLoad(f){return new Promise((ok,no)=>{const u=URL.createObjectURL(f),i=new Image();i.onload=()=>{URL.revokeObjectURL(u);ok(i);};i.onerror=()=>{URL.revokeObjectURL(u);no(new Error('Photo khul nahi payi'));};i.src=u;});}
+// Kai screenshots/photos: ek-ek karke Lens (text select) screen me khulti hain. "List me daalo" dabao -> AWB list me jude -> agli photo khul jaati hai.
+let _rcLensQ=[],_rcLensQN=0;
+function _rcLensUI(){
+  const left=_rcLensQ.length,idx=_rcLensQN-left,multi=_rcLensQN>1;
+  const t=document.getElementById('rcLensTitle'),a=document.getElementById('rcLensAddBtn'),k=document.getElementById('rcLensSkip');
+  if(t)t.textContent='🔍 Text Select'+(multi?' ('+idx+'/'+_rcLensQN+')':'');
+  if(a)a.textContent=left?'➕ Daalo + Agli ▶':'➕ List me daalo';
+  if(k)k.style.display=left?'block':'none';
+}
+function _rcLensNext(){
+  const im=_rcLensQ.shift();if(!im)return false;
+  _rcLensUI();
+  _rcLensStart(im,im.naturalWidth,im.naturalHeight);
+  return true;
+}
+function rbLensSkip(){if(!_rcLensNext())rbLensBack();}
 async function rbCamFiles(inp){
   const files=[...(inp.files||[])];inp.value='';
-  if(files.length===1){try{const im=await _rcLoad(files[0]);await _rcLensStart(im,im.naturalWidth,im.naturalHeight);}catch(e){_rcSt('❌ '+(e.message||e),'#fca5a5');}return;}
+  const ims=[];
   for(let i=0;i<files.length;i++){
-    try{const im=await _rcLoad(files[i]);await _rcRun(im,im.naturalWidth,im.naturalHeight,files.length>1?' ('+(i+1)+'/'+files.length+')':'');}
-    catch(e){_rcSt('❌ '+(e.message||e),'#fca5a5');}
+    try{ims.push(await _rcLoad(files[i]));}
+    catch(e){_rcSt('❌ '+(files[i].name||'photo')+': '+(e.message||e),'#fca5a5');}
   }
+  if(!ims.length)return;
+  _rcLensQ=ims;_rcLensQN=ims.length;
+  _rcLensNext();
 }
 async function rbCamShot(){
   const v=document.getElementById('rcVideo');
@@ -17801,7 +17825,7 @@ function siConfirmCancel(){
   <div style="background:#12121f;padding:12px 14px;display:flex;align-items:center;gap:10px;flex-shrink:0">
     <button onclick="rbLensBack()" style="background:rgba(255,255,255,.1);border:none;color:#fff;font-size:17px;font-weight:800;width:36px;height:36px;border-radius:10px;cursor:pointer">←</button>
     <div style="flex:1">
-      <div style="font-size:15px;font-weight:900;color:#fff">🔍 Text Select</div>
+      <div id="rcLensTitle" style="font-size:15px;font-weight:900;color:#fff">🔍 Text Select</div>
       <div style="font-size:10px;font-weight:600;color:#9ca3af">Text par tap karo ya ungli ghumao — select ho jayega</div>
     </div>
     <div id="rcLensCnt" style="font-size:11px;font-weight:800;color:#93c5fd">Kuch select nahi</div>
@@ -17819,10 +17843,11 @@ function siConfirmCancel(){
       <button onclick="rbLensAll()" style="flex:1;padding:10px 4px;border:1px solid #4c4a6b;border-radius:10px;background:transparent;color:#ddd6fe;font-size:11px;font-weight:800;cursor:pointer">Sab select</button>
       <button onclick="rbLensAwb()" style="flex:1.3;padding:10px 4px;border:1px solid #4c4a6b;border-radius:10px;background:transparent;color:#86efac;font-size:11px;font-weight:800;cursor:pointer">Sirf AWB jaise</button>
       <button onclick="rbLensNone()" style="flex:.8;padding:10px 4px;border:1px solid #4c4a6b;border-radius:10px;background:transparent;color:#fca5a5;font-size:11px;font-weight:800;cursor:pointer">Clear</button>
+      <button id="rcLensSkip" onclick="rbLensSkip()" style="display:none;flex:.9;padding:10px 4px;border:1px solid #4c4a6b;border-radius:10px;background:transparent;color:#fcd34d;font-size:11px;font-weight:800;cursor:pointer">Skip ⏭</button>
     </div>
     <div style="display:grid;grid-template-columns:1fr 1.3fr;gap:8px;margin-top:8px">
       <button onclick="rbLensCopy()" style="padding:13px 8px;border:none;border-radius:12px;background:linear-gradient(135deg,#2563eb,#1d4ed8);color:#fff;font-size:14px;font-weight:900;cursor:pointer;font-family:'Outfit',sans-serif">📋 Copy</button>
-      <button onclick="rbLensAdd()" style="padding:13px 8px;border:none;border-radius:12px;background:linear-gradient(135deg,#16a34a,#15803d);color:#fff;font-size:14px;font-weight:900;cursor:pointer;font-family:'Outfit',sans-serif">➕ List me daalo</button>
+      <button id="rcLensAddBtn" onclick="rbLensAdd()" style="padding:13px 8px;border:none;border-radius:12px;background:linear-gradient(135deg,#16a34a,#15803d);color:#fff;font-size:14px;font-weight:900;cursor:pointer;font-family:'Outfit',sans-serif">➕ List me daalo</button>
     </div>
   </div>
 </div>
