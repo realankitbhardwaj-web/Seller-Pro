@@ -3666,7 +3666,7 @@ var _LC = {
 function bulkDrop(e){
   e.preventDefault();
   document.getElementById('lZ').classList.remove('drag-over');
-  bulkFilesAdded(Array.from(e.dataTransfer.files).filter(f=>f.name.endsWith('.pdf')));
+  bulkFilesAdded(Array.from(e.dataTransfer.files).filter(f=>/\.pdf$/i.test(f.name)));
 }
 function bulkFilesAdded(fileList){
   Array.from(fileList).forEach(f=>{
@@ -5617,6 +5617,8 @@ function _pnInvalidateCache(){
 }
 function saveProductNamesList(){
   updatePnMasterUI();
+  let removed=[];   // sirf wahi naam cloud se hatenge jo is phone par hataye gaye
+  try{ removed=JSON.parse(localStorage.getItem('_pnCache')||'[]').filter(n=>!productNamesList.includes(n)); }catch(e){}
   try{
     localStorage.setItem('_pnCache', JSON.stringify(productNamesList));
     localStorage.setItem('_pnCacheTs', Date.now().toString());
@@ -5625,10 +5627,9 @@ function saveProductNamesList(){
   if(SUPABASE_ENABLED){
     (async()=>{
       try{
-        await sbReq('DELETE','product_names',null,'name=not.is.null').catch(()=>{});
         const toInsert=productNamesList.map(n=>({name:n}));
         if(toInsert.length){
-          await fetch(SUPABASE_URL+'/rest/v1/product_names',{
+          const res=await fetch(SUPABASE_URL+'/rest/v1/product_names',{
             method:'POST',
             headers:{
               'apikey':SUPABASE_KEY,
@@ -5638,8 +5639,10 @@ function saveProductNamesList(){
             },
             body:JSON.stringify(toInsert)
           });
+          if(!res.ok) throw new Error('HTTP '+res.status);
         }
-      }catch(e){ console.warn('product_names save:',e); }
+        for(const n of removed) await sbReq('DELETE','product_names',null,'name=eq.'+encodeURIComponent(n));
+      }catch(e){ console.warn('product_names save:',e); toast('⚠️ Product names cloud me save nahi hue','#dc2626'); }
     })();
   }
 }
@@ -6074,7 +6077,7 @@ function _qtyPages(){ return lSPages.filter(p=>_isQtyGt1(p)&&!(p.sku&&_adSaved.h
 function _lQtyBtnUpdate(){
   const a=document.getElementById('lQtyPdf'); if(!a) return;
   const n=_qtyPages().length;
-  if(n){ a.href='#'; a.style.display='flex'; a.textContent='📦 Qty 1 se Zyada Labels — Alag PDF ('+n+' labels) ⬇'; }
+  if(n){ a.href='#'; a.style.display='flex'; a.textContent='📦 Multi Qty / Multi Product — Alag PDF ('+n+' labels) ⬇'; }
   else { a.style.display='none'; }
 }
 async function _lBuildMain(setP){
@@ -7796,7 +7799,27 @@ function extractMeesho(lines){
 }
 const FK_AWB_RE=/^(FMP[A-Z]?|FMPC|FMPP|FMLM|FMMO|OD\d|EKRT|EKMP)/i;
 const FK_LABEL_RE=/\b(FMP[A-Z]?|FMPC|FMPP|FMLM|FMMO)\d|\bOD\d{10,}|\bE-Kart|ekart|shopsy/i;
+// Multi-product / multi-qty: label table ki HAR row ki qty jodo, sirf pehli row ki nahi
 function extractFlipkart(lines,rawItems){
+  const r=_fkFirstRow(lines,rawItems);
+  if(!r) return r;
+  const hdr=(rawItems||[]).find(it=>/^QTY$/i.test((it.str||'').trim()));
+  if(!hdr) return r;
+  const x=hdr.transform[4], y=hdr.transform[5];
+  const nums=rawItems.filter(it=>/^\d{1,3}$/.test((it.str||'').trim())&&it.transform[5]<y-2&&Math.abs(it.transform[4]-x)<=12);
+  const total=nums.reduce((t,it)=>t+parseInt(it.str,10),0);
+  if(total>0 && (nums.length>1||total>r.qty)) r.qty=total;
+  const mix={};   // har SKU ki alag qty
+  nums.forEach(n=>{
+    const line=rawItems.filter(it=>Math.abs(it.transform[5]-n.transform[5])<=6&&it.transform[4]<x-12)
+      .sort((p,q)=>p.transform[4]-q.transform[4]).map(it=>it.str).join(' ');
+    const m=line.match(/^\s*(?:\d{1,2}\s+)?(?:\d{1,3}\s*QTY\s*[-\u2013:]\s*)?([^|\s]+)\s*\|/i);
+    if(m) mix[m[1]]=(mix[m[1]]||0)+parseInt(n.str,10);
+  });
+  if(Object.keys(mix).length>1) r.mix=Object.entries(mix).map(([k,v])=>k+' x'+v).join(', ');
+  return r;
+}
+function _fkFirstRow(lines,rawItems){
   let cutIdx = lines.length;
   for(let i=0;i<lines.length;i++){
     if(/^tax\s*invoice/i.test(lines[i].trim())){cutIdx=i;break;}
@@ -8229,6 +8252,7 @@ async function processSinglePDF(fileItem, onPageProgress){
       window._lastRawItems = ct.items;
     }
     let row = (platform==='meesho'?extractMeesho:isFlipkart?(l=>extractFlipkart(l,window._lastRawItems)):platform==='amazon'?extractAmazon:()=>null)(lines);
+    if(row&&row.mix) (window._lMix=window._lMix||[]).push(pdfName+' page '+i+': '+row.mix);
     if(platform==='amazon'){
       const isInv=_amzIsInvoice(lines);
       const meta={isInv,text:lines.join(' ')};
@@ -8551,6 +8575,7 @@ async function lProcess(){
   }
   window._lProcessing=true;
   window._lProcessingStart=Date.now();
+  window._lMix=[];
   try{
   lOrders=[];lSPages=[];try{lAdReset();}catch(_e){}lCurrentBatchOrders=[];
   document.getElementById('lStep3').style.display='block';
@@ -8742,6 +8767,10 @@ async function lProcess(){
     const _skN=(window._lSkipped||[]).length;
     lLog('lPLog','📊 Hisaab: PDF pages '+_lTotPages+' → duplicate −'+_lDupN+' · kal ke cancel skip −'+_skN+' → sorted ke liye ready '+allPagesFlat.length+' labels');
   }catch(e){}
+  if((window._lMix||[]).length){
+    const msg='Mixed product orders (report me poori qty pehle SKU me gini hai):\n'+window._lMix.join('\n');
+    lLog('lPLog',msg.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/\n/g,'<br>')); setTimeout(()=>alert(msg),800);
+  }
   lSPages=allPagesFlat.slice();
   lSPages.sort((a,b)=>{
     const d=(CP[a.courier]??99)-(CP[b.courier]??99);
@@ -10322,7 +10351,12 @@ async function _dlBuildAndSave(id){
   try{
     const blob=await pdfSortMultiSource(pages,null,{stamp:true});
     const url=URL.createObjectURL(blob);
-    const t=document.createElement('a'); t.href=url; t.download=_dlStampName(_DL_NAMES[id])+'.pdf';
+    let name=_DL_NAMES[id];
+    if(id==='lQtyPdf'){   // file naam me courier: "ekart large multi qty 09.40 am 17.10.2026.pdf"
+      const map={'Valmo':'valmo','Delhivery':'delhivery','Xpress Bees':'xpress bees','FK (S)':'ekart small','FK (L)':'ekart large','FK (Delhivery)':'ekart delhivery','Amazon Logistics':'amazon'};
+      name=[...new Set(pages.map(p=>map[p.courier]||'other'))].join(' + ')+' multi qty';
+    }
+    const t=document.createElement('a'); t.href=url; t.download=_dlStampName(name)+'.pdf';
     document.body.appendChild(t); t.click(); t.remove();
     setTimeout(()=>URL.revokeObjectURL(url),60000);
   }catch(e){ toast('❌ PDF fail: '+e.message,'#dc2626'); }
