@@ -3708,6 +3708,7 @@ async function _topMessage(doc,pg,info){
   const w=cv.width*k, h=cv.height*k, H=h+2, top=c.y+c.height;
   pg.setMediaBox(c.x,c.y,c.width,c.height+H); pg.setCropBox(c.x,c.y,c.width,c.height+H);
   pg.drawRectangle({x:c.x,y:top,width:c.width,height:H,color:PDFLib.rgb(1,1,1)});
+  pg._msgH=H;
   pg.drawImage(img,{x:c.x+(c.width-w)/2,y:top+1,width:w,height:h});
 }
 // Meesho: label ke "return to" naam se store milao, uska QR + "Follow our page"
@@ -3775,20 +3776,20 @@ function _sizeFor(info){
   if(/^FK/.test(info.courier||'')) return [216,360];
   return null;
 }
-async function _fitSizes(bytes,pages,shrunk){
+async function _fitSizes(bytes,pages,msgH){
   const src=await PDFDoc.load(bytes), out=await PDFDoc.create(), list=src.getPages();
   const infos=pages.filter(Boolean);
   for(let i=0;i<list.length;i++){
     const p=list[i], meesho=infos[i]&&!_sizeFor(infos[i])&&_isMeeshoLabel(infos[i]);
     let size=infos[i]&&_sizeFor(infos[i]);
-    if(meesho){ // label asli size se sirf 10% chhota (time-stamp patti wala shrink bhi isi me gina)
-      const b=p.getCropBox(), f=Math.min(1,0.9/((shrunk&&shrunk[i])||1)); size=[b.width*f,b.height*f];
-    }
+    if(meesho) size=[283.46,283.46]; // 100×100 mm page; label 90×90 mm ke andar, message upar
     if(!size||p.getRotation().angle%360){ const [cp]=await out.copyPages(src,[i]); out.addPage(cp); continue; }
     const c=p.getCropBox();
     const e=await out.embedPage(p,{left:c.x,bottom:c.y,right:c.x+c.width,top:c.y+c.height});
-    const k=Math.min(size[0]/c.width,size[1]/c.height), w=c.width*k, h=c.height*k;
-    out.addPage(size).drawPage(e,{x:(size[0]-w)/2,y:size[1]-h,width:w,height:h});
+    const box=255.12, mh=(msgH&&msgH[i])||0; // 90 mm
+    const k=meesho ? Math.min(box/c.width, box/(c.height-mh), size[1]/c.height) : Math.min(size[0]/c.width,size[1]/c.height);
+    const w=c.width*k, h=c.height*k;
+    out.addPage(size).drawPage(e,{x:(size[0]-w)/2,y:meesho?(size[1]-h)/2:size[1]-h,width:w,height:h});
   }
   return out.save();
 }
@@ -10569,7 +10570,7 @@ async function pdfSortMultiSource(pages, crop, opts){
   const pgCache = new Map();  // src doc → pages[]
   const stamp = !!(opts&&opts.stamp);
   const capFont = await nd.embedFont(PDFLib.StandardFonts.HelveticaBold);
-  const shrunk=[]; // page index → label pehle se kitna chhota hua
+  const msgH=[]; // page index → message ki height
   if(optGet().stores.trim()) await _ensureLib('qrgen').catch(()=>toast('QR library load nahi hui','#dc2626'));
   let font=null, when='', skuFont=null;
   if(stamp){
@@ -10610,7 +10611,6 @@ async function pdfSortMultiSource(pages, crop, opts){
           // neeche ek patti banate hain; stamp us patti me aata hai — label ke text/border par kabhi overlap nahi.
           const w=bb.right-bb.left, h=bb.top-bb.bottom, S=14, k=(h-S)/h;
           const emb=await nd.embedPage(sp,bb);
-          shrunk[nd.getPageCount()]=k;
           const np=nd.addPage([w,h]);
           const cw=w*k, cx=(w-cw)/2;
           np.drawPage(emb,{x:cx,y:S,width:cw,height:h-S});
@@ -10619,6 +10619,7 @@ async function pdfSortMultiSource(pages, crop, opts){
           np.drawText(when,{...np._ts,size:fs,font,color:PDFLib.rgb(0,0,0)});
           if(rot) np.setRotation(PDFLib.degrees(rot));
           await _topMessage(nd,np,info);
+          msgH[nd.getPageCount()-1]=np._msgH||0;
           _labelCaption(np,capFont,info);
           _storeStrip(np,capFont,info);
           _pageStamp(np,capFont,nd.getPageCount(),pages.filter(Boolean).length,8);
@@ -10636,7 +10637,7 @@ async function pdfSortMultiSource(pages, crop, opts){
       const{width:w,height:h}=pg.getSize();
       if(h>w && h>700){
         pg.setCropBox(w*0.3125, h*0.537, w*0.379, h*0.433);
-        pg._pn={x:w*0.452, y:h*0.5737}; // page number ki jagah (beech ki khaali jagah)
+        pg._pn={x:w*0.452, y:h*0.5564}; // page number ki jagah (beech ki khaali jagah)
       }
     }
     else if(optGet().auto && _isAmazonLabel(info) && info.amzGeom){
@@ -10644,7 +10645,7 @@ async function pdfSortMultiSource(pages, crop, opts){
     } else if(optGet().auto && _isMeeshoLabel(info) && info.dOrd && info.dOrd.cut){   // invoice ke Total ke neeche se kaato
       const{width:w,height:h}=pg.getSize();
       const low=info.dOrd.cut-(font?12:0);
-      pg.setCropBox(0, low, w, h-low-(pg.getRotation().angle%360?0:11)); // 11 = label ke upar ki khaali jagah
+      pg.setCropBox(0, low, w, h-low);
       if(font){   // time stamp ki apni line, Total row ke neeche (upar nahi chadhega)
         pg.drawRectangle({x:0,y:low,width:w,height:12,color:PDFLib.rgb(1,1,1)});
         pg._ts={x:w-font.widthOfTextAtSize(when,8)-14,y:low+3};
@@ -10665,13 +10666,14 @@ async function pdfSortMultiSource(pages, crop, opts){
       try{ _drawPrintedAtAmazon(pg,font,when,info.amzGeom,info.amzLowInk); }catch(e){ console.warn('amazon stamp fail',e); }
     }
     await _topMessage(nd,pg,info);
+    msgH[nd.getPageCount()]=pg._msgH||0;
     _labelCaption(pg,capFont,info);
     _storeStrip(pg,capFont,info);
     _pageStamp(pg,capFont,nd.getPageCount()+1,pages.filter(Boolean).length,8);
     nd.addPage(pg);
   }
   let out=await nd.save();
-  if(optGet().auto) out=await _fitSizes(out,pages,shrunk);
+  if(optGet().auto) out=await _fitSizes(out,pages,msgH);
   return new Blob([out],{type:'application/pdf'});
 }
 function lRender(){
