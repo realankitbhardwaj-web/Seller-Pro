@@ -1048,7 +1048,16 @@ body.dark .sp-inf2d{box-shadow:0 6px 32px rgba(0,0,0,.4);}
   </div>
 
   <!-- Upload zone -->
-  <div class="uz bulk-uz" id="lZ" ondragover="event.preventDefault();this.classList.add('drag-over')" ondragleave="this.classList.remove('drag-over')" ondrop="bulkDrop(event)" style="cursor:default;padding:24px 16px">
+  <div style="border:1px solid #c7d2fe;border-radius:10px;padding:10px;margin-bottom:10px;font-size:12px;display:grid;gap:8px">
+<label><input type="checkbox" id="optAuto" onchange="optSave()"> Files daalte hi auto crop + sort</label>
+<label><input type="checkbox" id="optSku" onchange="optSave()"> Label par bada SKU + qty (Meesho par nahi)</label>
+<label><input type="checkbox" id="optThanks" onchange="optSave()"> Label par message</label>
+<label><input type="checkbox" id="optPage" onchange="optSave()"> Page number</label>
+<input id="optMsg" maxlength="60" oninput="optSave()" placeholder="Label par message (English letters)" style="padding:8px;border:1px solid #cbd5e1;border-radius:8px">
+<label style="display:none"><input type="checkbox" id="optQr" onchange="optSave()"> Meesho label par store QR</label>
+<textarea hidden id="optStores" rows="3" oninput="optSave()" placeholder="Meesho store QR, har line me:  Store name | link&#10;Lightflame Home Appliances Pvt. Ltd. | https://..." style="display:none"></textarea>
+</div>
+<div class="uz bulk-uz" id="lZ" ondragover="event.preventDefault();this.classList.add('drag-over')" ondragleave="this.classList.remove('drag-over')" ondrop="bulkDrop(event)" style="cursor:default;padding:24px 16px">
     <input type="file" id="lF" accept=".pdf" multiple onchange="bulkFilesAdded(this.files);this.value=''">
     <span class="uz-icon" style="font-size:28px;margin-bottom:8px">📦</span>
     <h3 style="font-size:14px;margin-bottom:4px">Label PDFs Upload Karo</h3>
@@ -3663,6 +3672,94 @@ var _LC = {
   pdfDoc:null,        // loaded pdfjsLib doc
   _renderTask:null    // Bug Fix: track active render to cancel on zoom (prevents black canvas)
 };
+function optGet(){ let o={}; try{o=JSON.parse(localStorage.getItem('sp_label_opts')||'{}');}catch(e){} return Object.assign({auto:true,sku:true,msg:'',stores:'',qr:true,thanks:true,page:true},o); }
+function optSave(){ try{ localStorage.setItem('sp_label_opts',JSON.stringify({auto:document.getElementById('optAuto').checked,sku:document.getElementById('optSku').checked,msg:document.getElementById('optMsg').value,stores:document.getElementById('optStores').value,qr:document.getElementById('optQr').checked,thanks:document.getElementById('optThanks').checked,page:document.getElementById('optPage').checked})); }catch(e){} }
+document.addEventListener('DOMContentLoaded',()=>{ const o=optGet(); document.getElementById('optAuto').checked=o.auto; document.getElementById('optSku').checked=o.sku; document.getElementById('optMsg').value=o.msg; document.getElementById('optStores').value=o.stores; document.getElementById('optQr').checked=o.qr; document.getElementById('optThanks').checked=o.thanks; document.getElementById('optPage').checked=o.page; });
+// Label ke neeche patti: bada SKU x qty + message (Amazon par pehle se SKU aata hai)
+function _labelCaption(pg,font,info){
+  const o=optGet(), clean=t=>String(t||'').replace(/[^\x20-\x7E]/g,'').trim();
+  if(_isAmazonLabel(info)||pg.getRotation().angle%360) return;
+  const sku=o.sku&&!_isMeeshoLabel(info)?clean((info.dOrd&&info.dOrd.mix)||(info.sku?info.sku+'  x'+(info.qtyN||1):'')):'', msg=o.thanks?clean(o.msg):'';
+  if(!sku&&!msg) return;
+  const c=pg.getCropBox(), H=(sku?24:0)+(msg?13:0)+4, y=c.y-H;
+  pg.setMediaBox(c.x,y,c.width,c.height+H); pg.setCropBox(c.x,y,c.width,c.height+H);
+  pg.drawRectangle({x:c.x,y,width:c.width,height:H,color:PDFLib.rgb(1,1,1)});
+  const put=(t,max,base)=>{ const fs=Math.min(max,(c.width-8)/font.widthOfTextAtSize(t,1)); pg.drawText(t,{x:c.x+(c.width-font.widthOfTextAtSize(t,fs))/2,y:base,size:fs,font,color:PDFLib.rgb(0,0,0)}); };
+  if(sku) put(sku,20,y+(msg?17:6));
+  if(msg) put(msg,10,y+4);
+}
+// Meesho: label ke "return to" naam se store milao, uska QR + "Follow our page"
+function _storeFor(info){
+  return null; // Meesho store QR abhi band
+  if(!optGet().qr||!_isMeeshoLabel(info)) return null;
+  const k=t=>String(t||'').toLowerCase().replace(/[^a-z0-9]/g,''), ret=k(info.dOrd&&info.dOrd.ret);
+  for(const line of optGet().stores.split('\n')){
+    const [name,link]=line.split('|').map(x=>(x||'').trim());
+    if(k(name)&&/^https?:\/\//i.test(link)&&ret.includes(k(name))) return {name,link};
+  }
+  return null;
+}
+function _storeStrip(pg,font,info){
+  const st=_storeFor(info); if(!st||typeof qrcode==='undefined'||pg.getRotation().angle%360) return;
+  const c=pg.getCropBox(), H=86, y=c.y-H, black=PDFLib.rgb(0,0,0);
+  pg.setMediaBox(c.x,y,c.width,c.height+H); pg.setCropBox(c.x,y,c.width,c.height+H);
+  pg.drawRectangle({x:c.x,y,width:c.width,height:H,color:PDFLib.rgb(1,1,1)});
+  const W=Math.min(c.width-12,380), x=c.x+(c.width-W)/2;
+  pg.drawRectangle({x,y:y+4,width:W,height:78,borderColor:black,borderWidth:2});
+  const qr=qrcode(0,'M'); qr.addData(st.link); qr.make();
+  const n=qr.getModuleCount(), m=68/n, qx=x+(W-68)/2;
+  for(let r=0;r<n;r++) for(let q=0;q<n;q++) if(qr.isDark(r,q)) pg.drawRectangle({x:qx+q*m,y:y+9+(n-1-r)*m,width:m,height:m,color:black});
+  const side=(W-68)/2-12;
+  const text=(t,left)=>{   // naam/heading ko 2-3 lines me todo
+    const lines=['']; t.replace(/[^\x20-\x7E]/g,'').split(' ').forEach(w=>{ const j=(lines[lines.length-1]+' '+w).trim(); if(font.widthOfTextAtSize(j,13)<=side||!lines[lines.length-1]) lines[lines.length-1]=j; else lines.push(w); });
+    const fs=Math.min(13,...lines.map(l=>side/font.widthOfTextAtSize(l,1)));
+    lines.forEach((l,i)=>pg.drawText(l,{x:left,y:y+43+(lines.length/2-i-1)*fs*1.2+3,size:fs,font,color:black}));
+  };
+  text(st.name,x+8); text('Follow our page',qx+68+8);
+}
+// Har label ke sabse neeche: "Page 3/177"
+function _pageStamp(pg,font,no,total,size){
+  if(!optGet().page) return;
+  // Ghume hue (rotated) pages par bhi: patti hamesha dikhne wale "neeche" kinare par
+  const R=((pg.getRotation().angle%360)+360)%360, c=pg.getCropBox(), H=13;
+  let x=c.x, y=c.y, w=c.width, h=c.height;
+  if(R===90) w+=H; else if(R===180) h+=H; else if(R===270){ x-=H; w+=H; } else { y-=H; h+=H; }
+  pg.setMediaBox(x,y,w,h); pg.setCropBox(x,y,w,h);
+  const white=PDFLib.rgb(1,1,1), t='Page '+no+'/'+total, fs=size||8, tw=font.widthOfTextAtSize(t,fs);
+  const box = R===90 ? {x:c.x+c.width,y:c.y,width:H,height:c.height}
+            : R===180 ? {x:c.x,y:c.y+c.height,width:c.width,height:H}
+            : R===270 ? {x,y:c.y,width:H,height:c.height}
+            : {x:c.x,y,width:c.width,height:H};
+  pg.drawRectangle({...box,color:white});
+  const pos = R===90 ? {x:c.x+c.width+H-3,y:c.y+(c.height-tw)/2}
+            : R===180 ? {x:c.x+(c.width+tw)/2,y:c.y+c.height+H-3}
+            : R===270 ? {x:x+3,y:c.y+(c.height+tw)/2}
+            : {x:c.x+(c.width-tw)/2,y:y+3};
+  pg.drawText(t,{...pos,size:fs,font,color:PDFLib.rgb(0,0,0),rotate:PDFLib.degrees(R)});
+}
+// Print size (points, 72 = 1 inch): Meesho 4x4, Flipkart 3x5, Amazon 4x6
+function _sizeFor(info){
+  if(_isAmazonLabel(info)) return [288,432];
+  if(/^FK/.test(info.courier||'')) return [216,360];
+  return null;
+}
+async function _fitSizes(bytes,pages,shrunk){
+  const src=await PDFDoc.load(bytes), out=await PDFDoc.create(), list=src.getPages();
+  const infos=pages.filter(Boolean);
+  for(let i=0;i<list.length;i++){
+    const p=list[i], meesho=infos[i]&&!_sizeFor(infos[i])&&_isMeeshoLabel(infos[i]);
+    let size=infos[i]&&_sizeFor(infos[i]);
+    if(meesho){ // label asli size se sirf 10% chhota (time-stamp patti wala shrink bhi isi me gina)
+      const b=p.getCropBox(), f=Math.min(1,0.9/((shrunk&&shrunk[i])||1)); size=[b.width*f,b.height*f];
+    }
+    if(!size||p.getRotation().angle%360){ const [cp]=await out.copyPages(src,[i]); out.addPage(cp); continue; }
+    const c=p.getCropBox();
+    const e=await out.embedPage(p,{left:c.x,bottom:c.y,right:c.x+c.width,top:c.y+c.height});
+    const k=Math.min(size[0]/c.width,size[1]/c.height), w=c.width*k, h=c.height*k;
+    out.addPage(size).drawPage(e,{x:(size[0]-w)/2,y:size[1]-h,width:w,height:h});
+  }
+  return out.save();
+}
 function bulkDrop(e){
   e.preventDefault();
   document.getElementById('lZ').classList.remove('drag-over');
@@ -3695,6 +3792,7 @@ function bulkFilesAdded(fileList){
         const doneMsg=document.getElementById('lMergeDoneMsg');
         if(doneMsg) doneMsg.textContent='✅ File ready — crop karo ya seedha process karo';
         document.getElementById('lMergeDone').style.display='block';
+        if(optGet().auto) setTimeout(lSkipCropAndProcess,300);
       }catch(e){
         if(typeof toast!=='undefined') toast('❌ File load fail: '+e.message,'#dc2626');
       }
@@ -3780,6 +3878,7 @@ async function lMergePDFs(){
       }
     }
     window._mergedPdfBytes=await merged.save();
+    if(optGet().auto) setTimeout(lSkipCropAndProcess,300);
     document.getElementById('lMergeSpinner').style.display='none';
     const doneMsg=document.getElementById('lMergeDoneMsg');
     if(doneMsg) doneMsg.textContent='✅ '+bulkFiles.length+' PDF'+(bulkFiles.length>1?'s':'')+' merged ('+
@@ -8252,6 +8351,9 @@ async function processSinglePDF(fileItem, onPageProgress){
       window._lastRawItems = ct.items;
     }
     let row = (platform==='meesho'?extractMeesho:isFlipkart?(l=>extractFlipkart(l,window._lastRawItems)):platform==='amazon'?extractAmazon:()=>null)(lines);
+    if(isMeesho&&row){ const rm=lines.join(' ').match(/return to\s*:?\s*(.{0,120})/i); if(rm) row.ret=rm[1]; }
+    if(isMeesho&&row){ const tot=ct.items.filter(it=>(it.str||'').trim()==='Total').map(it=>it.transform[5]);
+      if(tot.length){ const y=Math.min(...tot)-8; if(!ct.items.some(it=>it.transform[5]<y&&/^(SKU|Time)$/.test((it.str||'').trim()))) row.cut=y; } }
     if(row&&row.mix) (window._lMix=window._lMix||[]).push(pdfName+' page '+i+': '+row.mix);
     if(platform==='amazon'){
       const isInv=_amzIsInvoice(lines);
@@ -8803,6 +8905,7 @@ async function lProcess(){
     setTimeout(()=>skuFocusFirstUnmapped(), 400);
   },200);
   ordersSave().catch(e=>console.warn('ordersSave:',e));
+  if(optGet().auto && lSPages.length) setTimeout(lSortByProductAndProcess,600);
   }finally{
     window._lProcessing=false;
   }
@@ -10431,6 +10534,9 @@ async function pdfSortMultiSource(pages, crop, opts){
   const pjsCache = new Map(); // raw bytes → pdf.js doc (label content position nikalne ke liye)
   const pgCache = new Map();  // src doc → pages[]
   const stamp = !!(opts&&opts.stamp);
+  const capFont = await nd.embedFont(PDFLib.StandardFonts.HelveticaBold);
+  const shrunk=[]; // page index → label pehle se kitna chhota hua
+  if(optGet().stores.trim()) await _ensureLib('qrgen').catch(()=>toast('QR library load nahi hui','#dc2626'));
   let font=null, when='', skuFont=null;
   if(stamp){
     try{ font=await nd.embedFont(PDFLib.StandardFonts.HelveticaBold); when=_stampNowIST(); }
@@ -10470,12 +10576,16 @@ async function pdfSortMultiSource(pages, crop, opts){
           // neeche ek patti banate hain; stamp us patti me aata hai — label ke text/border par kabhi overlap nahi.
           const w=bb.right-bb.left, h=bb.top-bb.bottom, S=14, k=(h-S)/h;
           const emb=await nd.embedPage(sp,bb);
+          shrunk[nd.getPageCount()]=k;
           const np=nd.addPage([w,h]);
           const cw=w*k, cx=(w-cw)/2;
           np.drawPage(emb,{x:cx,y:S,width:cw,height:h-S});
           const fs=8; const tw=font.widthOfTextAtSize(when,fs);
           np.drawText(when,{x:Math.max(2,cx+cw-tw-3),y:(S-fs)/2+1,size:fs,font,color:PDFLib.rgb(0,0,0)});
           if(rot) np.setRotation(PDFLib.degrees(rot));
+          _labelCaption(np,capFont,info);
+          _storeStrip(np,capFont,info);
+          _pageStamp(np,capFont,nd.getPageCount(),pages.filter(Boolean).length,8);
           continue;
         }
       }catch(e){ console.warn('stamp fail, plain page',e); stampBox=null; stampOverlay=false; }
@@ -10485,6 +10595,22 @@ async function pdfSortMultiSource(pages, crop, opts){
     if(info.crop && (info.crop.t||info.crop.b||info.crop.l||info.crop.r)){
       const{width,height}=pg.getSize();
       pg.setCropBox(info.crop.l, info.crop.b, width-info.crop.l-info.crop.r, height-info.crop.t-info.crop.b);
+    }
+    else if(optGet().auto && /^FK/.test(info.courier||'')){   // Flipkart A4: sirf upar wala label
+      const{width:w,height:h}=pg.getSize();
+      if(h>w && h>700) pg.setCropBox(w*0.318, h*0.537, w*0.379, h*0.433);
+    }
+    else if(optGet().auto && _isAmazonLabel(info) && info.amzGeom){
+      const g=info.amzGeom; pg.setCropBox(g.x,g.y,g.w,g.h);
+    } else if(optGet().auto && _isMeeshoLabel(info) && info.dOrd && info.dOrd.cut){   // invoice ke Total ke neeche se kaato
+      const{width:w,height:h}=pg.getSize();
+      const low=info.dOrd.cut-(font?12:0);
+      pg.setCropBox(0, low, w, h-low);
+      if(font){   // time stamp ki apni line, Total row ke neeche (upar nahi chadhega)
+        pg.drawRectangle({x:0,y:low,width:w,height:12,color:PDFLib.rgb(1,1,1)});
+        pg.drawText(when,{x:w-font.widthOfTextAtSize(when,8)-14,y:low+3,size:8,font,color:PDFLib.rgb(0,0,0)});
+        stampOverlay=false;
+      }
     }
     if(stampOverlay){
       try{ _drawPrintedAt(pg,font,when,stampBox); }catch(e){ console.warn('stamp fail',e); }
@@ -10498,9 +10624,13 @@ async function pdfSortMultiSource(pages, crop, opts){
     if(font && _isAmazonLabel(info)){        // Amazon label: bottom me "Printed at ..." (download ke time ka)
       try{ _drawPrintedAtAmazon(pg,font,when,info.amzGeom,info.amzLowInk); }catch(e){ console.warn('amazon stamp fail',e); }
     }
+    _labelCaption(pg,capFont,info);
+    _storeStrip(pg,capFont,info);
+    _pageStamp(pg,capFont,nd.getPageCount()+1,pages.filter(Boolean).length,/^FK/.test(info.courier||'')?6.5:8);
     nd.addPage(pg);
   }
-  const out=await nd.save();
+  let out=await nd.save();
+  if(optGet().auto) out=await _fitSizes(out,pages,shrunk);
   return new Blob([out],{type:'application/pdf'});
 }
 function lRender(){
