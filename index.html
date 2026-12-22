@@ -1052,8 +1052,7 @@ body.dark .sp-inf2d{box-shadow:0 6px 32px rgba(0,0,0,.4);}
 <label><input type="checkbox" id="optAuto" onchange="optSave()"> Files daalte hi auto crop + sort</label>
 <label><input type="checkbox" id="optSku" onchange="optSave()"> Label par bada SKU + qty (Meesho par nahi)</label>
 <label><input type="checkbox" id="optThanks" onchange="optSave()"> Label par message</label>
-<label><input type="checkbox" id="optPage" onchange="optSave()"> Page number</label>
-<input id="optMsg" maxlength="60" oninput="optSave()" placeholder="Label par message (English letters)" style="padding:8px;border:1px solid #cbd5e1;border-radius:8px">
+<input id="optMsg" maxlength="60" oninput="optSave()" placeholder="Label par message" style="padding:8px;border:1px solid #cbd5e1;border-radius:8px">
 <label style="display:none"><input type="checkbox" id="optQr" onchange="optSave()"> Meesho label par store QR</label>
 <textarea hidden id="optStores" rows="3" oninput="optSave()" placeholder="Meesho store QR, har line me:  Store name | link&#10;Lightflame Home Appliances Pvt. Ltd. | https://..." style="display:none"></textarea>
 </div>
@@ -3672,14 +3671,15 @@ var _LC = {
   pdfDoc:null,        // loaded pdfjsLib doc
   _renderTask:null    // Bug Fix: track active render to cancel on zoom (prevents black canvas)
 };
-function optGet(){ let o={}; try{o=JSON.parse(localStorage.getItem('sp_label_opts')||'{}');}catch(e){} return Object.assign({auto:true,sku:true,msg:'',stores:'',qr:true,thanks:true,page:true},o); }
-function optSave(){ try{ localStorage.setItem('sp_label_opts',JSON.stringify({auto:document.getElementById('optAuto').checked,sku:document.getElementById('optSku').checked,msg:document.getElementById('optMsg').value,stores:document.getElementById('optStores').value,qr:document.getElementById('optQr').checked,thanks:document.getElementById('optThanks').checked,page:document.getElementById('optPage').checked})); }catch(e){} }
-document.addEventListener('DOMContentLoaded',()=>{ const o=optGet(); document.getElementById('optAuto').checked=o.auto; document.getElementById('optSku').checked=o.sku; document.getElementById('optMsg').value=o.msg; document.getElementById('optStores').value=o.stores; document.getElementById('optQr').checked=o.qr; document.getElementById('optThanks').checked=o.thanks; document.getElementById('optPage').checked=o.page; });
+const _DEF_MSG='सर, पसंद आया हो तो 5 ☆ रिव्यू ज़रूर दीजिए';
+function optGet(){ let o={}; try{o=JSON.parse(localStorage.getItem('sp_label_opts')||'{}');}catch(e){} return Object.assign({auto:true,sku:true,msg:_DEF_MSG,stores:'',qr:true,thanks:true},o); }
+function optSave(){ try{ localStorage.setItem('sp_label_opts',JSON.stringify({auto:document.getElementById('optAuto').checked,sku:document.getElementById('optSku').checked,msg:document.getElementById('optMsg').value,stores:document.getElementById('optStores').value,qr:document.getElementById('optQr').checked,thanks:document.getElementById('optThanks').checked})); }catch(e){} }
+document.addEventListener('DOMContentLoaded',()=>{ const o=optGet(); document.getElementById('optAuto').checked=o.auto; document.getElementById('optSku').checked=o.sku; document.getElementById('optMsg').value=o.msg||_DEF_MSG; document.getElementById('optStores').value=o.stores; document.getElementById('optQr').checked=o.qr; document.getElementById('optThanks').checked=o.thanks; });
 // Label ke neeche patti: bada SKU x qty + message (Amazon par pehle se SKU aata hai)
 function _labelCaption(pg,font,info){
   const o=optGet(), clean=t=>String(t||'').replace(/[^\x20-\x7E]/g,'').trim();
   if(_isAmazonLabel(info)||pg.getRotation().angle%360) return;
-  const sku=o.sku&&!_isMeeshoLabel(info)?clean((info.dOrd&&info.dOrd.mix)||(info.sku?info.sku+'  x'+(info.qtyN||1):'')):'', msg=o.thanks?clean(o.msg):'';
+  const sku=o.sku&&!_isMeeshoLabel(info)?clean((info.dOrd&&info.dOrd.mix)||(info.sku?info.sku+'  x'+(info.qtyN||1):'')):'', msg=o.thanks&&!_isMeeshoLabel(info)?clean(o.msg):'';
   if(!sku&&!msg) return;
   const c=pg.getCropBox(), H=(sku?24:0)+(msg?13:0)+4, y=c.y-H;
   pg.setMediaBox(c.x,y,c.width,c.height+H); pg.setCropBox(c.x,y,c.width,c.height+H);
@@ -3687,6 +3687,22 @@ function _labelCaption(pg,font,info){
   const put=(t,max,base)=>{ const fs=Math.min(max,(c.width-8)/font.widthOfTextAtSize(t,1)); pg.drawText(t,{x:c.x+(c.width-font.widthOfTextAtSize(t,fs))/2,y:base,size:fs,font,color:PDFLib.rgb(0,0,0)}); };
   if(sku) put(sku,20,y+(msg?17:6));
   if(msg) put(msg,10,y+4);
+}
+// Meesho: message label ke UPAR bada. Canvas se image banti hai taaki Hindi aur ☆ sahi dikhe
+async function _topMessage(doc,pg,info){
+  const o=optGet(), msg=String(o.msg||_DEF_MSG).trim();
+  if(!o.thanks||!_isMeeshoLabel(info)||pg.getRotation().angle%360) return;
+  const F='bold 96px "Noto Sans Devanagari",Mukta,Arial,sans-serif';
+  const cv=document.createElement('canvas'), g=cv.getContext('2d'); g.font=F;
+  cv.width=Math.ceil(g.measureText(msg).width)+24; cv.height=144;
+  g.font=F; g.fillStyle='#000'; g.textBaseline='middle'; g.textAlign='center';
+  g.fillText(msg,cv.width/2,76);
+  const img=await doc.embedPng(cv.toDataURL('image/png'));
+  const c=pg.getCropBox(), k=Math.min(c.width*0.047/96,(c.width-16)/cv.width);
+  const w=cv.width*k, h=cv.height*k, H=h+6, top=c.y+c.height;
+  pg.setMediaBox(c.x,c.y,c.width,c.height+H); pg.setCropBox(c.x,c.y,c.width,c.height+H);
+  pg.drawRectangle({x:c.x,y:top,width:c.width,height:H,color:PDFLib.rgb(1,1,1)});
+  pg.drawImage(img,{x:c.x+(c.width-w)/2,y:top+3,width:w,height:h});
 }
 // Meesho: label ke "return to" naam se store milao, uska QR + "Follow our page"
 function _storeFor(info){
@@ -3719,7 +3735,12 @@ function _storeStrip(pg,font,info){
 }
 // Har label ke sabse neeche: "Page 3/177"
 function _pageStamp(pg,font,no,total,size){
-  if(!optGet().page) return;
+  if(pg._ts){ // time stamp ke saath, usi line me, same size
+    const a=((pg.getRotation().angle%360)+360)%360, t='Page '+no+'/'+total, d=font.widthOfTextAtSize(t,8)+12;
+    const [dx,dy]={0:[1,0],90:[0,1],180:[-1,0],270:[0,-1]}[a]||[1,0];
+    pg.drawText(t,{x:pg._ts.x-dx*d,y:pg._ts.y-dy*d,size:8,font,color:PDFLib.rgb(0,0,0),rotate:PDFLib.degrees(a)});
+    return;
+  }
   // Ghume hue (rotated) pages par bhi: patti hamesha dikhne wale "neeche" kinare par
   const R=((pg.getRotation().angle%360)+360)%360, c=pg.getCropBox(), H=13;
   let x=c.x, y=c.y, w=c.width, h=c.height;
@@ -8241,6 +8262,7 @@ function _drawPrintedAtAmazon(pg,font,txt,g,lowInk){
   } else if(g){ y=g.y+g.h*(1-1738/1824)-14; }           // detection na ho to purani fixed jagah
   y=Math.max(cb.y+2,y);
   x=Math.max(cb.x+4,Math.min(x,cb.x+cb.width-tw-4));
+  pg._ts={x,y};
   pg.drawText(txt,{x,y,size:fs,font,color:PDFLib.rgb(0,0,0)});
 }
 function _drawItemSku(pg,font,sku,qty,g){
@@ -10521,11 +10543,12 @@ function _drawPrintedAt(pg,font,txt,box){
       x=Math.min(box.maxR+2, cb.x+cb.width-pad)-tw;
       x=Math.max(cb.x+pad,x);
     }
+    pg._ts={x,y};
     pg.drawText(txt,{...o,x,y});
   }
-  else if(R===90)  pg.drawText(txt,{...o,x:cb.x+cb.width-g,y:cb.y+cb.height-tw-pad,rotate:PDFLib.degrees(90)});
-  else if(R===180) pg.drawText(txt,{...o,x:cb.x+tw+pad,y:cb.y+cb.height-g,rotate:PDFLib.degrees(180)});
-  else             pg.drawText(txt,{...o,x:cb.x+g,y:cb.y+tw+pad,rotate:PDFLib.degrees(270)});
+  else if(R===90)  pg.drawText(txt,{...o,...(pg._ts={x:cb.x+cb.width-g,y:cb.y+cb.height-tw-pad}),y:cb.y+cb.height-tw-pad,rotate:PDFLib.degrees(90)});
+  else if(R===180) pg.drawText(txt,{...o,...(pg._ts={x:cb.x+tw+pad,y:cb.y+cb.height-g}),x:cb.x+tw+pad,y:cb.y+cb.height-g,rotate:PDFLib.degrees(180)});
+  else             pg.drawText(txt,{...o,...(pg._ts={x:cb.x+g,y:cb.y+tw+pad}),x:cb.x+g,y:cb.y+tw+pad,rotate:PDFLib.degrees(270)});
 }
 async function pdfSortMultiSource(pages, crop, opts){
   if(!pages||!pages.length) return new Blob([],{type:'application/pdf'});
@@ -10581,8 +10604,10 @@ async function pdfSortMultiSource(pages, crop, opts){
           const cw=w*k, cx=(w-cw)/2;
           np.drawPage(emb,{x:cx,y:S,width:cw,height:h-S});
           const fs=8; const tw=font.widthOfTextAtSize(when,fs);
-          np.drawText(when,{x:Math.max(2,cx+cw-tw-3),y:(S-fs)/2+1,size:fs,font,color:PDFLib.rgb(0,0,0)});
+          np._ts={x:Math.max(2,cx+cw-tw-3),y:(S-fs)/2+1};
+          np.drawText(when,{...np._ts,size:fs,font,color:PDFLib.rgb(0,0,0)});
           if(rot) np.setRotation(PDFLib.degrees(rot));
+          await _topMessage(nd,np,info);
           _labelCaption(np,capFont,info);
           _storeStrip(np,capFont,info);
           _pageStamp(np,capFont,nd.getPageCount(),pages.filter(Boolean).length,8);
@@ -10608,7 +10633,8 @@ async function pdfSortMultiSource(pages, crop, opts){
       pg.setCropBox(0, low, w, h-low);
       if(font){   // time stamp ki apni line, Total row ke neeche (upar nahi chadhega)
         pg.drawRectangle({x:0,y:low,width:w,height:12,color:PDFLib.rgb(1,1,1)});
-        pg.drawText(when,{x:w-font.widthOfTextAtSize(when,8)-14,y:low+3,size:8,font,color:PDFLib.rgb(0,0,0)});
+        pg._ts={x:w-font.widthOfTextAtSize(when,8)-14,y:low+3};
+        pg.drawText(when,{...pg._ts,size:8,font,color:PDFLib.rgb(0,0,0)});
         stampOverlay=false;
       }
     }
@@ -10624,9 +10650,10 @@ async function pdfSortMultiSource(pages, crop, opts){
     if(font && _isAmazonLabel(info)){        // Amazon label: bottom me "Printed at ..." (download ke time ka)
       try{ _drawPrintedAtAmazon(pg,font,when,info.amzGeom,info.amzLowInk); }catch(e){ console.warn('amazon stamp fail',e); }
     }
+    await _topMessage(nd,pg,info);
     _labelCaption(pg,capFont,info);
     _storeStrip(pg,capFont,info);
-    _pageStamp(pg,capFont,nd.getPageCount()+1,pages.filter(Boolean).length,/^FK/.test(info.courier||'')?6.5:8);
+    _pageStamp(pg,capFont,nd.getPageCount()+1,pages.filter(Boolean).length,8);
     nd.addPage(pg);
   }
   let out=await nd.save();
