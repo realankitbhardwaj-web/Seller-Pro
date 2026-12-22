@@ -1050,7 +1050,7 @@ body.dark .sp-inf2d{box-shadow:0 6px 32px rgba(0,0,0,.4);}
   <!-- Upload zone -->
   <div style="border:1px solid #c7d2fe;border-radius:10px;padding:10px;margin-bottom:10px;font-size:12px;display:grid;gap:8px">
 <label><input type="checkbox" id="optAuto" onchange="optSave()"> Files daalte hi auto crop + sort</label>
-<label><input type="checkbox" id="optSku" onchange="optSave()"> Label par bada SKU + qty (Meesho par nahi)</label>
+<label style="display:none"><input type="checkbox" id="optSku" onchange="optSave()"> Label par bada SKU + qty (Meesho par nahi)</label>
 <label><input type="checkbox" id="optThanks" onchange="optSave()"> Label par message</label>
 <input id="optMsg" maxlength="60" oninput="optSave()" placeholder="Label par message" style="padding:8px;border:1px solid #cbd5e1;border-radius:8px">
 <label style="display:none"><input type="checkbox" id="optQr" onchange="optSave()"> Meesho label par store QR</label>
@@ -3679,7 +3679,7 @@ document.addEventListener('DOMContentLoaded',()=>{ const o=optGet(); document.ge
 function _labelCaption(pg,font,info){
   const o=optGet(), clean=t=>String(t||'').replace(/[^\x20-\x7E]/g,'').trim();
   if(_isAmazonLabel(info)||pg.getRotation().angle%360) return;
-  const sku=o.sku&&!_isMeeshoLabel(info)?clean((info.dOrd&&info.dOrd.mix)||(info.sku?info.sku+'  x'+(info.qtyN||1):'')):'', msg=o.thanks&&!_isMeeshoLabel(info)?clean(o.msg):'';
+  const sku=false?clean((info.dOrd&&info.dOrd.mix)||(info.sku?info.sku+'  x'+(info.qtyN||1):'')):'', msg=''; // message ab _topMessage se (Hindi sahi dikhe)
   if(!sku&&!msg) return;
   const c=pg.getCropBox(), H=(sku?24:0)+(msg?13:0)+4, y=c.y-H;
   pg.setMediaBox(c.x,y,c.width,c.height+H); pg.setCropBox(c.x,y,c.width,c.height+H);
@@ -3688,21 +3688,27 @@ function _labelCaption(pg,font,info){
   if(sku) put(sku,20,y+(msg?17:6));
   if(msg) put(msg,10,y+4);
 }
-// Meesho: message label ke UPAR bada. Canvas se image banti hai taaki Hindi aur ☆ sahi dikhe
+// Meesho + Flipkart: message label ke UPAR bada. Canvas se image banti hai taaki Hindi aur ☆ sahi dikhe
 async function _topMessage(doc,pg,info){
   const o=optGet(), msg=String(o.msg||_DEF_MSG).trim();
-  if(!o.thanks||!_isMeeshoLabel(info)||pg.getRotation().angle%360) return;
+  if(!o.thanks||_isAmazonLabel(info)||pg.getRotation().angle%360) return;
   const F='bold 96px "Noto Sans Devanagari",Mukta,Arial,sans-serif';
   const cv=document.createElement('canvas'), g=cv.getContext('2d'); g.font=F;
-  cv.width=Math.ceil(g.measureText(msg).width)+24; cv.height=144;
+  const stars=_isMeeshoLabel(info);
+  cv.width=Math.ceil(g.measureText(msg).width)+24; cv.height=stars?156:128;
   g.font=F; g.fillStyle='#000'; g.textBaseline='middle'; g.textAlign='center';
-  g.fillText(msg,cv.width/2,76);
+  g.fillText(msg,cv.width/2,64);
+  if(stars){
+    g.font='38px Arial,sans-serif';
+    const n=Math.max(1,Math.floor(cv.width/g.measureText('★ ').width));
+    g.fillText(Array(n).fill('★').join(' '),cv.width/2,136);
+  }
   const img=await doc.embedPng(cv.toDataURL('image/png'));
   const c=pg.getCropBox(), k=Math.min(c.width*0.047/96,(c.width-16)/cv.width);
-  const w=cv.width*k, h=cv.height*k, H=h+6, top=c.y+c.height;
+  const w=cv.width*k, h=cv.height*k, H=h+2, top=c.y+c.height;
   pg.setMediaBox(c.x,c.y,c.width,c.height+H); pg.setCropBox(c.x,c.y,c.width,c.height+H);
   pg.drawRectangle({x:c.x,y:top,width:c.width,height:H,color:PDFLib.rgb(1,1,1)});
-  pg.drawImage(img,{x:c.x+(c.width-w)/2,y:top+3,width:w,height:h});
+  pg.drawImage(img,{x:c.x+(c.width-w)/2,y:top+1,width:w,height:h});
 }
 // Meesho: label ke "return to" naam se store milao, uska QR + "Follow our page"
 function _storeFor(info){
@@ -3735,6 +3741,11 @@ function _storeStrip(pg,font,info){
 }
 // Har label ke sabse neeche: "Page 3/177"
 function _pageStamp(pg,font,no,total,size){
+  if(pg._pn){
+    const t='Page '+no+'/'+total, fs=size||8;
+    pg.drawText(t,{x:pg._pn.x-font.widthOfTextAtSize(t,fs)/2,y:pg._pn.y,size:fs,font,color:PDFLib.rgb(0,0,0)});
+    return;
+  }
   if(pg._ts){ // time stamp ke saath, usi line me, same size
     const a=((pg.getRotation().angle%360)+360)%360, t='Page '+no+'/'+total, d=font.widthOfTextAtSize(t,8)+12;
     const [dx,dy]={0:[1,0],90:[0,1],180:[-1,0],270:[0,-1]}[a]||[1,0];
@@ -10623,14 +10634,17 @@ async function pdfSortMultiSource(pages, crop, opts){
     }
     else if(optGet().auto && /^FK/.test(info.courier||'')){   // Flipkart A4: sirf upar wala label
       const{width:w,height:h}=pg.getSize();
-      if(h>w && h>700) pg.setCropBox(w*0.318, h*0.537, w*0.379, h*0.433);
+      if(h>w && h>700){
+        pg.setCropBox(w*0.3125, h*0.537, w*0.379, h*0.433);
+        pg._pn={x:w*0.452, y:h*0.5737}; // page number ki jagah (beech ki khaali jagah)
+      }
     }
     else if(optGet().auto && _isAmazonLabel(info) && info.amzGeom){
       const g=info.amzGeom; pg.setCropBox(g.x,g.y,g.w,g.h);
     } else if(optGet().auto && _isMeeshoLabel(info) && info.dOrd && info.dOrd.cut){   // invoice ke Total ke neeche se kaato
       const{width:w,height:h}=pg.getSize();
       const low=info.dOrd.cut-(font?12:0);
-      pg.setCropBox(0, low, w, h-low);
+      pg.setCropBox(0, low, w, h-low-(pg.getRotation().angle%360?0:11)); // 11 = label ke upar ki khaali jagah
       if(font){   // time stamp ki apni line, Total row ke neeche (upar nahi chadhega)
         pg.drawRectangle({x:0,y:low,width:w,height:12,color:PDFLib.rgb(1,1,1)});
         pg._ts={x:w-font.widthOfTextAtSize(when,8)-14,y:low+3};
