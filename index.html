@@ -3742,7 +3742,7 @@ function _storeStrip(pg,font,info){
 // Har label ke sabse neeche: "Page 3/177"
 function _pageStamp(pg,font,no,total,size){
   if(pg._pn){
-    const t='Page '+no+'/'+total, fs=size||_STAMP_FS;
+    const t='Page '+no+'/'+total, fs=_STAMP_FS*0.5; // sirf Flipkart: page number 50%
     pg.drawText(t,{x:pg._pn.x-font.widthOfTextAtSize(t,fs)/2,y:pg._pn.y,size:fs,font,color:PDFLib.rgb(0,0,0)});
     return;
   }
