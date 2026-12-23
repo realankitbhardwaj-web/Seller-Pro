@@ -3777,21 +3777,21 @@ function _sizeFor(info){
 }
 async function _fitSizes(bytes,pages,auto=true){
   const src=await PDFDoc.load(bytes), out=await PDFDoc.create(), list=src.getPages();
-  const infos=pages, m=14.17; // left-right 3.5 mm (9.92pt); Amazon bottom 5 mm
+  const infos=pages; // Meesho + Flipkart left-right 4.5 mm; Amazon PDF jaisa hi
   for(let i=0;i<list.length;i++){
     const p=list[i], info=infos[i];
-    if(p.getRotation().angle%360){ const [cp]=await out.copyPages(src,[i]); out.addPage(cp); continue; }
+    if(p.getRotation().angle%360||(info&&_isAmazonLabel(info))){ const [cp]=await out.copyPages(src,[i]); out.addPage(cp); continue; }
     const c=p.getCropBox(), fixed=auto&&info&&_sizeFor(info);
     const meesho=auto&&info&&!fixed&&_isMeeshoLabel(info);
     const size=meesho ? [283.46,283.46] : (fixed||[c.width,c.height]); // Meesho: 100×100 mm page
     const e=await out.embedPage(p,{left:c.x,bottom:c.y,right:c.x+c.width,top:c.y+c.height});
-    const amz=info&&_isAmazonLabel(info), side=9.92, mb=amz?m:8.5; // 8.5pt = 3 mm
+    const side=12.76, mb=8.5; // 12.76pt = 4.5 mm, // 8.5pt = 3 mm
     const availH=size[1]-mb-3, kx=(size[0]-2*side)/c.width;
     const sameW=meesho && availH/c.height >= kx*0.8; // bahut lamba page (bina invoice cut) ho to purana tareeka
     const k=sameW ? kx : Math.min(kx,availH/c.height), w=c.width*k;
-    // Flipkart: side 5 mm rakhte hue neeche khaali na bache, isliye height max 8% tak khichti hai
-    const h=((fixed&&!amz)||sameW) ? Math.min(availH, c.height*k*1.08) : c.height*k;
-    out.addPage(size).drawPage(e,{x:(size[0]-w)/2,y:amz?size[1]-h:mb,width:w,height:h});
+    // Flipkart: side 4.5 mm rakhte hue neeche khaali na bache, isliye height max 8% tak khichti hai
+    const h=(fixed||sameW) ? Math.min(availH, c.height*k*1.08) : c.height*k;
+    out.addPage(size).drawPage(e,{x:(size[0]-w)/2,y:mb,width:w,height:h});
   }
   return out.save();
 }
