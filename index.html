@@ -3742,14 +3742,14 @@ function _storeStrip(pg,font,info){
 // Har label ke sabse neeche: "Page 3/177"
 function _pageStamp(pg,font,no,total,size){
   if(pg._pn){
-    const t='Page '+no+'/'+total, fs=size||8;
+    const t='Page '+no+'/'+total, fs=size||_STAMP_FS;
     pg.drawText(t,{x:pg._pn.x-font.widthOfTextAtSize(t,fs)/2,y:pg._pn.y,size:fs,font,color:PDFLib.rgb(0,0,0)});
     return;
   }
   if(pg._ts){ // time stamp ke saath, usi line me, same size
-    const a=((pg.getRotation().angle%360)+360)%360, t='Page '+no+'/'+total, d=font.widthOfTextAtSize(t,8)+12;
+    const a=((pg.getRotation().angle%360)+360)%360, t='Page '+no+'/'+total, d=font.widthOfTextAtSize(t,_STAMP_FS)+12;
     const [dx,dy]={0:[1,0],90:[0,1],180:[-1,0],270:[0,-1]}[a]||[1,0];
-    pg.drawText(t,{x:pg._ts.x-dx*d,y:pg._ts.y-dy*d,size:8,font,color:PDFLib.rgb(0,0,0),rotate:PDFLib.degrees(a)});
+    pg.drawText(t,{x:pg._ts.x-dx*d,y:pg._ts.y-dy*d,size:_STAMP_FS,font,color:PDFLib.rgb(0,0,0),rotate:PDFLib.degrees(a)});
     return;
   }
   // Ghume hue (rotated) pages par bhi: patti hamesha dikhne wale "neeche" kinare par
@@ -3757,7 +3757,7 @@ function _pageStamp(pg,font,no,total,size){
   let x=c.x, y=c.y, w=c.width, h=c.height;
   if(R===90) w+=H; else if(R===180) h+=H; else if(R===270){ x-=H; w+=H; } else { y-=H; h+=H; }
   pg.setMediaBox(x,y,w,h); pg.setCropBox(x,y,w,h);
-  const white=PDFLib.rgb(1,1,1), t='Page '+no+'/'+total, fs=size||8, tw=font.widthOfTextAtSize(t,fs);
+  const white=PDFLib.rgb(1,1,1), t='Page '+no+'/'+total, fs=size||_STAMP_FS, tw=font.widthOfTextAtSize(t,fs);
   const box = R===90 ? {x:c.x+c.width,y:c.y,width:H,height:c.height}
             : R===180 ? {x:c.x,y:c.y+c.height,width:c.width,height:H}
             : R===270 ? {x,y:c.y,width:H,height:c.height}
@@ -3777,7 +3777,7 @@ function _sizeFor(info){
 }
 async function _fitSizes(bytes,pages,auto=true){
   const src=await PDFDoc.load(bytes), out=await PDFDoc.create(), list=src.getPages();
-  const infos=pages, m=14.17; // 5 mm margin: left, right, bottom
+  const infos=pages, m=14.17; // left-right 3.5 mm (9.92pt); Amazon bottom 5 mm
   for(let i=0;i<list.length;i++){
     const p=list[i], info=infos[i];
     if(p.getRotation().angle%360){ const [cp]=await out.copyPages(src,[i]); out.addPage(cp); continue; }
@@ -3785,10 +3785,12 @@ async function _fitSizes(bytes,pages,auto=true){
     const meesho=auto&&info&&!fixed&&_isMeeshoLabel(info);
     const size=meesho ? [283.46,283.46] : (fixed||[c.width,c.height]); // Meesho: 100×100 mm page
     const e=await out.embedPage(p,{left:c.x,bottom:c.y,right:c.x+c.width,top:c.y+c.height});
-    const amz=info&&_isAmazonLabel(info), side=m, mb=amz?m:8.5; // 8.5pt = 3 mm
-    const k=Math.min((size[0]-2*side)/c.width,(size[1]-mb-3)/c.height), w=c.width*k;
+    const amz=info&&_isAmazonLabel(info), side=9.92, mb=amz?m:8.5; // 8.5pt = 3 mm
+    const availH=size[1]-mb-3, kx=(size[0]-2*side)/c.width;
+    const sameW=meesho && availH/c.height >= kx*0.8; // bahut lamba page (bina invoice cut) ho to purana tareeka
+    const k=sameW ? kx : Math.min(kx,availH/c.height), w=c.width*k;
     // Flipkart: side 5 mm rakhte hue neeche khaali na bache, isliye height max 8% tak khichti hai
-    const h=(fixed&&!amz) ? Math.min(size[1]-mb-3, c.height*k*1.08) : c.height*k;
+    const h=((fixed&&!amz)||sameW) ? Math.min(availH, c.height*k*1.08) : c.height*k;
     out.addPage(size).drawPage(e,{x:(size[0]-w)/2,y:amz?size[1]-h:mb,width:w,height:h});
   }
   return out.save();
@@ -8266,11 +8268,11 @@ async function _amzLowInkMap(pdf,pageIdxList){
   return out;
 }
 function _drawPrintedAtAmazon(pg,font,txt,g,lowInk){
-  const cb=pg.getCropBox(), fs=8, tw=font.widthOfTextAtSize(txt,fs);
+  const cb=pg.getCropBox(), fs=_STAMP_FS, tw=font.widthOfTextAtSize(txt,fs);
   let x=cb.x+cb.width-tw-8, y=cb.y+3;
   if(g) x=g.x+g.w*(1174/1216)-tw;                       // table ke right edge tak
   if(typeof lowInk==='number'){
-    y=(lowInk<0)?cb.y+6:lowInk-11;                      // sabse neeche ke content/line se ~5pt neeche
+    y=(lowInk<0)?cb.y+6:lowInk-12;                      // sabse neeche ke content/line se ~5pt neeche
   } else if(g){ y=g.y+g.h*(1-1738/1824)-14; }           // detection na ho to purani fixed jagah
   y=Math.max(cb.y+2,y);
   x=Math.max(cb.x+4,Math.min(x,cb.x+cb.width-tw-4));
@@ -10524,6 +10526,7 @@ function _isMeeshoLabel(info){
 }
 // Label ke ANDAR (page size same) — Meesho label ki last text line (jaise "Tax is not payable...") ke bilkul NEECHE,
 // label ke right edge se aligned. Page size nahi badalta, isliye label printer pe bhi print hota hai.
+const _STAMP_FS=10;       // time stamp aur page number ka font size
 const _STAMP_BELOW=18;   // last text line ke baseline se kitna neeche (pt) — border ke baad, bilkul niche
 const _STAMP_GAP=3;      // fallback: crop ke neeche edge se kitna upar (pt)
 async function _labelContentBox(info,cache){
@@ -10546,7 +10549,7 @@ async function _labelContentBox(info,cache){
 }
 function _drawPrintedAt(pg,font,txt,box){
   const cb=pg.getCropBox(), R=((pg.getRotation().angle%360)+360)%360;
-  const fs=8, tw=font.widthOfTextAtSize(txt,fs), pad=4, g=_STAMP_GAP;
+  const fs=_STAMP_FS, tw=font.widthOfTextAtSize(txt,fs), pad=4, g=_STAMP_GAP;
   const o={size:fs,font,color:PDFLib.rgb(0,0,0)};
   if(R===0){
     let x=cb.x+cb.width-tw-pad, y=cb.y+g;
@@ -10614,7 +10617,7 @@ async function pdfSortMultiSource(pages, crop, opts){
           const np=nd.addPage([w,h]);
           const cw=w*k, cx=(w-cw)/2;
           np.drawPage(emb,{x:cx,y:S,width:cw,height:h-S});
-          const fs=8; const tw=font.widthOfTextAtSize(when,fs);
+          const fs=_STAMP_FS; const tw=font.widthOfTextAtSize(when,fs);
           np._ts={x:Math.max(2,cx+cw-tw-3),y:(S-fs)/2+1};
           np.drawText(when,{...np._ts,size:fs,font,color:PDFLib.rgb(0,0,0)});
           if(rot) np.setRotation(PDFLib.degrees(rot));
@@ -10622,7 +10625,7 @@ async function pdfSortMultiSource(pages, crop, opts){
           done.push(info);
           _labelCaption(np,capFont,info);
           _storeStrip(np,capFont,info);
-          _pageStamp(np,capFont,nd.getPageCount(),pages.filter(Boolean).length,8);
+          _pageStamp(np,capFont,nd.getPageCount(),pages.filter(Boolean).length,_STAMP_FS);
           continue;
         }
       }catch(e){ console.warn('stamp fail, plain page',e); stampBox=null; stampOverlay=false; }
@@ -10644,12 +10647,13 @@ async function pdfSortMultiSource(pages, crop, opts){
       const g=info.amzGeom; pg.setCropBox(g.x,g.y,g.w,g.h);
     } else if(optGet().auto && _isMeeshoLabel(info) && info.dOrd && info.dOrd.cut){   // invoice ke Total ke neeche se kaato
       const{width:w,height:h}=pg.getSize();
-      const low=Math.max(0,info.dOrd.cut-28-(font?12:0));
-      pg.setCropBox(0, low, w, h-low-(pg.getRotation().angle%360?0:11)); // 11 = border ke upar ki safed jagah (13pt naapi hai)
+      const low=Math.max(0,info.dOrd.cut-28-(font?14:0));
+      const rot=pg.getRotation().angle%360;
+      pg.setCropBox(rot?0:10, low, rot?w:w-13, h-low-(pg.getRotation().angle%360?0:11)); // 11 = border ke upar ki safed jagah (13pt naapi hai)
       if(font){   // time stamp ki apni line, Total row ke neeche (upar nahi chadhega)
-        pg.drawRectangle({x:0,y:low,width:w,height:12,color:PDFLib.rgb(1,1,1)});
-        pg._ts={x:w-font.widthOfTextAtSize(when,8)-14,y:low+3};
-        pg.drawText(when,{...pg._ts,size:8,font,color:PDFLib.rgb(0,0,0)});
+        pg.drawRectangle({x:0,y:low,width:w,height:14,color:PDFLib.rgb(1,1,1)});
+        pg._ts={x:w-font.widthOfTextAtSize(when,_STAMP_FS)-14,y:low+3};
+        pg.drawText(when,{...pg._ts,size:_STAMP_FS,font,color:PDFLib.rgb(0,0,0)});
         stampOverlay=false;
       }
     }
@@ -10668,7 +10672,7 @@ async function pdfSortMultiSource(pages, crop, opts){
     await _topMessage(nd,pg,info);
     _labelCaption(pg,capFont,info);
     _storeStrip(pg,capFont,info);
-    _pageStamp(pg,capFont,nd.getPageCount()+1,pages.filter(Boolean).length,8);
+    _pageStamp(pg,capFont,nd.getPageCount()+1,pages.filter(Boolean).length,_STAMP_FS);
     nd.addPage(pg);
     done.push(info);
   }
