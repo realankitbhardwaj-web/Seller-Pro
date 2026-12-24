@@ -9,10 +9,10 @@
   const read=()=>{try{return JSON.parse(localStorage.getItem(KEY));}catch(e){return null;}};
   const save=d=>localStorage.setItem(KEY,JSON.stringify({a:d.access_token,r:d.refresh_token,exp:Date.now()+d.expires_in*1000}));
   const authCall=(grant,body)=>realFetch(SUPABASE_URL+'/auth/v1/token?grant_type='+grant,{method:'POST',headers:{apikey:SUPABASE_KEY,'Content-Type':'application/json'},body:JSON.stringify(body)});
-  let refreshing=null, closed=false; // closed: user ne login box band kiya
+  let refreshing=null;
   async function token(){
     const s=read();
-    if(!s){ if(!closed) showLogin(); throw new Error('Login zaroori hai'); }
+    if(!s){ showLogin(); throw new Error('Login zaroori hai'); }
     if(s.exp-Date.now()>60000) return s.a;
     if(!refreshing) refreshing=(async()=>{
       const res=await authCall('refresh_token',{refresh_token:s.r});
@@ -30,14 +30,23 @@
     h.set('Authorization','Bearer '+await token());
     return realFetch(input,Object.assign({},init,{headers:h}));
   };
+  const lockCss=document.createElement('style');
+  lockCss.textContent='html.sp-locked,html.sp-locked body{overflow:hidden}';
+  document.head.appendChild(lockCss);
+  const lock=()=>document.documentElement.classList.add('sp-locked');
+  if(!read()){
+    lock();
+    // body bante hi login dikhao, poori file load hone ka wait nahi
+    new MutationObserver((m,ob)=>{ if(document.body){ ob.disconnect(); showLogin(); } }).observe(document.documentElement,{childList:true});
+  }
   function showLogin(){
+    lock();
     if(!document.body){ document.addEventListener('DOMContentLoaded',showLogin); return; }
     if(document.getElementById('spLogin')) return;
     const o=document.createElement('div'); o.id='spLogin';
     o.style.cssText='position:fixed;inset:0;z-index:300000;background:rgba(255,255,255,.18);-webkit-backdrop-filter:blur(9px);backdrop-filter:blur(9px);display:flex;align-items:center;justify-content:center;padding:16px';
     const inp='width:100%;box-sizing:border-box;padding:12px;margin-top:10px;border:1px solid rgba(109,40,217,.3);border-radius:10px;font-size:16px;background:rgba(255,255,255,.75);color:#0f172a';
     o.innerHTML='<div style="position:relative;background:rgba(255,255,255,.55);-webkit-backdrop-filter:blur(20px) saturate(160%);backdrop-filter:blur(20px) saturate(160%);border:1px solid rgba(255,255,255,.8);box-shadow:0 16px 48px rgba(49,46,129,.25);color:#0f172a;border-radius:20px;padding:26px;width:320px;max-width:100%;box-sizing:border-box">'
-      +'<button id="spClose" type="button" aria-label="Band karo" style="position:absolute;right:12px;top:10px;border:0;background:none;font-size:20px;cursor:pointer;color:#475569">✕</button>'
       +'<div style="font-size:20px;font-weight:800">🔒 Seller Pro Login</div>'
       +'<input id="spEmail" type="email" placeholder="Email" autocomplete="username" style="'+inp+'">'
       +'<div style="position:relative"><input id="spPass" type="password" placeholder="Password" autocomplete="current-password" style="'+inp+';padding-right:52px">'
@@ -59,7 +68,6 @@
       i.type=show?'text':'password';
       document.getElementById('spEye').textContent=show?'🙈':'👁️';
     };
-    document.getElementById('spClose').onclick=()=>{ closed=true; o.remove(); };
     document.getElementById('spBtn').onclick=go;
     document.getElementById('spPass').onkeydown=e=>{ if(e.key==='Enter') go(); };
   }
@@ -69,7 +77,7 @@
     b.textContent=logged?'🚪 Logout':'🔑 Login';
     b.style.cssText='position:fixed;right:10px;bottom:calc(52px + env(safe-area-inset-bottom,0px));z-index:9000;font-size:13px;font-weight:700;padding:8px 14px;border-radius:999px;border:1px solid rgba(109,40,217,.35);background:rgba(255,255,255,.85);color:#4c1d95;box-shadow:0 4px 12px rgba(0,0,0,.12);cursor:pointer';
     b.onclick=()=>{
-      if(!read()){ closed=false; showLogin(); return; }
+      if(!read()){ showLogin(); return; }
       if(confirm('Logout karna hai?')){ localStorage.removeItem(KEY); location.reload(); }
     };
     document.body.appendChild(b);
@@ -2166,23 +2174,19 @@ body.dark .sp-inf2d{box-shadow:0 6px 32px rgba(0,0,0,.4);}
         <div id="dmCloudDetail"></div>
         <!-- Delete Section -->
         <div style="margin-top:14px;background:#fef2f2;border:1.5px solid #fecaca;border-radius:12px;padding:12px 14px">
-          <div style="font-size:11px;font-weight:800;color:#dc2626;margin-bottom:10px;display:flex;align-items:center;gap:6px">🗑️ Delete by Date <span style="font-size:10px;font-weight:600;color:#9ca3af">(category → date range)</span></div>
+          <div style="font-size:11px;font-weight:800;color:#dc2626;margin-bottom:10px;display:flex;align-items:center;gap:6px">🗑️ Aaj ka Data Delete <span style="font-size:10px;font-weight:600;color:#9ca3af">(sirf aaj ka)</span></div>
           <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:7px;margin-bottom:8px">
             <button onclick="dmShowDateDelete('shipped')" style="padding:10px 4px;border-radius:9px;border:1.5px solid #bae6fd;background:#f0f9ff;color:#0369a1;font-weight:700;cursor:pointer;font-size:12px;text-align:center;line-height:1.4">🚚<br>Orders</button>
             <button onclick="dmShowDateDelete('cancels')" style="padding:10px 4px;border-radius:9px;border:1.5px solid #fca5a5;background:#fff5f5;color:#dc2626;font-weight:700;cursor:pointer;font-size:12px;text-align:center;line-height:1.4">❌<br>Cancel</button>
             <button onclick="dmShowDateDelete('returns')" style="padding:10px 4px;border-radius:9px;border:1.5px solid #fde68a;background:#fffbeb;color:#92400e;font-weight:700;cursor:pointer;font-size:12px;text-align:center;line-height:1.4">↩️<br>Return</button>
-            <button onclick="dmShowDateDelete('live_stock')" style="padding:10px 4px;border-radius:9px;border:1.5px solid #e0f2fe;background:#f0f9ff;color:#0284c7;font-weight:700;cursor:pointer;font-size:12px;text-align:center;line-height:1.4">📊<br>Stock</button>
+            
             <button onclick="dmShowDateDelete('stock_in')" style="padding:10px 4px;border-radius:9px;border:1.5px solid #fce7f3;background:#fdf2f8;color:#be185d;font-weight:700;cursor:pointer;font-size:12px;text-align:center;line-height:1.4">📥<br>IN/OUT</button>
             <button onclick="dmShowDateDelete('dispatch')" style="padding:10px 4px;border-radius:9px;border:1.5px solid #d1fae5;background:#f0fdf4;color:#059669;font-weight:700;cursor:pointer;font-size:12px;text-align:center;line-height:1.4">🏷️<br>Pkt ID</button>
           </div>
-          <!-- SKU + Product Names + Stock one-click delete -->
+          
           <span id="dmPktIdCount" style="display:none"></span>
-          <div style="margin-bottom:8px;padding:10px 12px;background:#fef2f2;border:1.5px solid #fca5a5;border-radius:10px">
-            <div style="font-size:11px;font-weight:800;color:#dc2626;margin-bottom:6px">🔄 Full Reset (SKU + Names + Stock)</div>
-            <div style="font-size:10px;font-weight:600;color:#6b7280;margin-bottom:8px;line-height:1.5">SKU Mapped + Product Names + Stock — teeno ek saath delete honge. Orders/Cancels/Returns safe rahenge.</div>
-            <button onclick="dmDeleteSkuNamesStockIn()" style="width:100%;padding:9px;border-radius:9px;border:none;background:linear-gradient(135deg,#dc2626,#b91c1c);color:#fff;font-weight:800;cursor:pointer;font-size:12px;font-family:'Outfit',sans-serif;box-shadow:0 3px 10px rgba(220,38,38,.3)">🗑️ SKU + Names + Stock Delete Karo</button>
-          </div>
-          <button onclick="dmClearCloudConfirm()" id="dmCloudClearBtn" style="display:block;width:100%;padding:9px;border-radius:9px;border:1.5px solid #fca5a5;background:#fff;color:#dc2626;font-weight:700;cursor:pointer;font-size:12px">💥 Saara Cloud Data Delete Karo</button>
+          
+          
         </div>
       </div>
 
@@ -2209,7 +2213,7 @@ body.dark .sp-inf2d{box-shadow:0 6px 32px rgba(0,0,0,.4);}
       <!-- Data Backup Section — IndexedDB clear ke turant baad -->
       <div style="margin-top:10px;background:#f0fdf4;border:1.5px solid #86efac;border-radius:12px;padding:12px 14px">
         <div style="font-size:11px;font-weight:800;color:#059669;margin-bottom:8px;display:flex;align-items:center;gap:6px">💾 Data Backup</div>
-        <div style="font-size:10px;font-weight:600;color:#6b7280;margin-bottom:10px;line-height:1.5">Cloud data (Orders, Cancels, Returns, Pkt ID/Dispatch) ek Excel file (4 sheets) mein download karo — safety copy ke liye. Date select karo to sirf utna hi data aayega; khaali chhodo to poora data (koi 1000 limit nahi).</div>
+        <div style="font-size:10px;font-weight:600;color:#6b7280;margin-bottom:10px;line-height:1.5">Cloud data ek CSV file me download karo, isi file se restore hota hai. Date select karo to Orders, Cancels, Returns, Dispatch utni date ke aayenge (stock aur SKU poora); khaali chhodo to sab data.</div>
         <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:8px">
           <div><label for="dmBackupFrom" style="display:block;font-size:10px;font-weight:800;color:#047857;margin-bottom:3px">📅 From (optional)</label><input type="date" id="dmBackupFrom" style="padding:8px 9px;border-radius:9px;border:1.5px solid #bbf7d0;background:#fff;color:#111827;font-size:12px;font-weight:600;font-family:'Outfit',sans-serif;outline:none;width:100%;box-sizing:border-box"></div>
           <div><label for="dmBackupTo" style="display:block;font-size:10px;font-weight:800;color:#047857;margin-bottom:3px">📅 Is date tak (To)</label><input type="date" id="dmBackupTo" style="padding:8px 9px;border-radius:9px;border:1.5px solid #bbf7d0;background:#fff;color:#111827;font-size:12px;font-weight:600;font-family:'Outfit',sans-serif;outline:none;width:100%;box-sizing:border-box"></div>
@@ -2220,7 +2224,7 @@ body.dark .sp-inf2d{box-shadow:0 6px 32px rgba(0,0,0,.4);}
           <button type="button" onclick="dmBackupQuickRange(90)" style="padding:5px 10px;border-radius:14px;border:1.5px solid #bbf7d0;background:#fff;color:#047857;font-size:10.5px;font-weight:800;font-family:'Outfit',sans-serif;cursor:pointer">Last 90 din</button>
           <button type="button" onclick="dmBackupQuickRange(-1)" style="padding:5px 10px;border-radius:14px;border:1.5px solid #fecaca;background:#fff;color:#dc2626;font-size:10.5px;font-weight:800;font-family:'Outfit',sans-serif;cursor:pointer">✕ Clear (Sab data)</button>
         </div>
-        <button id="dmBackupBtn" onclick="dmDownloadFullBackup()" style="display:block;width:100%;padding:10px;border-radius:9px;border:none;background:linear-gradient(135deg,#059669,#047857);color:#fff;font-weight:800;cursor:pointer;font-size:12px;font-family:'Outfit',sans-serif;box-shadow:0 3px 10px rgba(5,150,105,.3)">📥 Backup Download Karo (Excel)</button>
+        <button id="dmBackupBtn" onclick="window._spBk.manual()" style="display:block;width:100%;padding:10px;border-radius:9px;border:none;background:linear-gradient(135deg,#059669,#047857);color:#fff;font-weight:800;cursor:pointer;font-size:12px;font-family:'Outfit',sans-serif;box-shadow:0 3px 10px rgba(5,150,105,.3)">📥 Backup Download Karo (CSV)</button>
       </div>
     </div>
 
@@ -5626,7 +5630,7 @@ async function dmDownloadFullBackup(){
   }
   const rangeLabel=(dateFrom||dateTo)?(dateFrom||'start')+' → '+(dateTo||'aaj'):'Sab dates';
   const btn=document.getElementById('dmBackupBtn');
-  const btnDefault='📥 Backup Download Karo (Excel)';
+  const btnDefault='📥 Backup Download Karo (CSV)';
   window._dmBackupBusy=true;
   if(btn){btn.disabled=true;btn.style.opacity='.75';}
   toast('📥 Cloud data fetch ho raha hai ('+rangeLabel+')...','#7c3aed',3000);
@@ -10215,7 +10219,7 @@ function dmShowDateDelete(type){
     if(pb) pb.style.display=(['orders','cancels','returns'].includes(resolvedType))?'block':'none'; }
   document.getElementById('dmDDPreviewCount').textContent=total===null?'Date select karo':total+' records';
   // Orders/cancels/returns/Pkt ID: date chunne ki zaroorat nahi, sirf aaj ka data
-  const todayOnly=['orders','cancels','returns','dispatch'].includes(resolvedType);
+  const todayOnly=true;
   const box=document.getElementById('dmDDDateBox');
   box.style.display=todayOnly?'none':'block';
   if(todayOnly){
@@ -10228,10 +10232,14 @@ function dmShowDateDelete(type){
 async function _dmTodayMeta(){
   const type=_dmDeleteType, el=document.getElementById('dmDDMeta'), plat=_dmDDPlatform();
   el.textContent='Sirf AAJ ('+getTodayStr()+') ka data delete hoga — ginti ho rahi hai...';
-  const col=type==='dispatch'?'order_date':'date';
+  let col=type==='dispatch'?'order_date':'date', table=type;
   let q='select='+col+'&'+col+'=eq.'+getTodayStr();
+  if(type==='live_stock'){
+    table='live_stock_daily'; col='product';
+    q='select=product&month_key=eq.'+getTodayStr().slice(0,7)+'&day=eq.'+Number(getTodayStr().slice(8));
+  }
   if(plat) q+='&'+(plat==='meesho'?'or=(platform.eq.meesho,platform.is.null)':'platform=eq.'+plat);
-  const rows=await _sbPagedGet(type,q,col+'.asc');
+  const rows=await _sbPagedGet(table,q,col+'.asc');
   if(_dmDeleteType!==type) return;
   el.textContent='Sirf AAJ ('+getTodayStr()+') ka data delete hoga: '+(rows===null?'ginti nahi ho payi':rows.length+' records')+'. Purana data Supabase se.';
 }
@@ -10243,7 +10251,7 @@ function _dmDDPlatform(){
 }
 function dmDDPreview(){
   if(!_dmDeleteType)return;
-  if(['orders','cancels','returns','dispatch'].includes(_dmDeleteType)){ _dmTodayMeta(); return; }
+  _dmTodayMeta(); return;
   if(_dmDeleteType==='live_stock'){
     const from=document.getElementById('dmDDFrom').value;
     const upto=document.getElementById('dmDDUpto').value;
@@ -10350,7 +10358,7 @@ async function _backupBeforeDelete(table,qs){
 let _dmPendingDateDelete=null;
 async function _dmExecuteDateDelete(from,upto,platform){
   platform=platform||'';
-  if(['orders','cancels','returns','dispatch'].includes(_dmDeleteType) && (from!==getTodayStr()||upto!==getTodayStr())){
+  if(from!==getTodayStr()||upto!==getTodayStr()){
     toast('🔒 Yahan se sirf AAJ ka data delete hota hai. Purana data Supabase se delete karo.','#dc2626',7000);
     _dmDeleteType=null; return;
   }
@@ -16696,18 +16704,7 @@ async function siLoad(forceRefresh){
       siRenderList();
       siUpdateBadge();
       idbCacheSet('stock_in_cache', _siEntries).catch(()=>{});
-      const cutoff = new Date();
-      cutoff.setDate(cutoff.getDate() - 90);
-      const cutoffStr = tsToIST(cutoff.getTime());
-      const oldEntries = _siEntries.filter(e => e.date < cutoffStr);
-      if(oldEntries.length > 0){
-        fetch(SUPABASE_URL+'/rest/v1/stock_in?date=lt.'+cutoffStr,{
-          method:'DELETE',
-          headers:{'apikey':SUPABASE_KEY,'Authorization':'Bearer '+SUPABASE_KEY,'Prefer':'return=minimal'}
-        }).catch(()=>{});
-        _siEntries = _siEntries.filter(e => e.date >= cutoffStr);
-        idbCacheSet('stock_in_cache', _siEntries).catch(()=>{});
-      }
+      // 90 din wala auto-delete hata diya: purana IN/OUT data cloud me rahega
       return;
     }
   }catch(e){}
@@ -18912,6 +18909,126 @@ async function _recoverScreen(){
 }
 window.addEventListener('load',_recoverScreen);
 window.addEventListener('hashchange',_recoverScreen);
+</script>
+<script>
+/* ===== Auto CSV backup + restore ===== */
+(function(){
+  const T={orders:'awb,date',cancels:'awb,date',returns:'awb',dispatch:'order_id,packet_id',stock_in:'id',sku_master:'sku',product_names:'name',awb_memory:'awb',live_stock_master:'product',live_stock_daily:'product,month_key,day',live_stock_opening_override:'product,month_key,sheet'};
+  const NUL='\\N', H=x=>Object.assign({apikey:SUPABASE_KEY,Authorization:'Bearer '+SUPABASE_KEY},x||{});
+  const ON='sp_autobk_on', LAST='sp_autobk_last';
+  let busy=false;
+  const say=(m,c,t)=>{ if(typeof toast==='function') toast(m,c||'#15803d',t||5000); };
+
+  async function fetchAll(t,from,to){
+    let all=[], order=T[t];
+    const col={orders:'date',cancels:'date',returns:'date',dispatch:'order_date'}[t];
+    const q=col?(from?'&'+col+'=gte.'+from:'')+(to?'&'+col+'=lte.'+to:''):'';
+    for(let off=0;;){
+      const r=await fetch(SUPABASE_URL+'/rest/v1/'+t+'?select=*&order='+order+'&limit=1000&offset='+off+q,{headers:H()});
+      if(!r.ok) throw new Error(t+' ('+r.status+')');
+      const rows=await r.json();
+      if(!rows.length) return all;
+      all=all.concat(rows); off+=rows.length;
+    }
+  }
+  const cell=v=>'"'+(v==null?NUL:typeof v==='object'?JSON.stringify(v):String(v)).replace(/"/g,'""')+'"';
+  async function backup(from,to,manual){
+    if(from&&to&&from>to){ say('⚠️ From date, To date se badi nahi ho sakti','#dc2626'); return; }
+    if(busy) return; busy=true;
+    try{
+      say('📥 Backup ban raha hai...','#7c3aed',3000);
+      const data=[];
+      for(const t of Object.keys(T)) for(const row of await fetchAll(t,from,to)) data.push(Object.assign({_table:t},row));
+      if(!data.length) throw new Error('koi data nahi mila');
+      const cols=[...new Set(data.flatMap(Object.keys))];
+      const txt='\ufeff'+[cols.map(cell).join(',')].concat(data.map(r=>cols.map(c=>c in r?cell(r[c]):'').join(','))).join('\r\n');
+      const a=document.createElement('a');
+      a.href=URL.createObjectURL(new Blob([txt],{type:'text/csv'}));
+      a.download='sellerpro_backup_'+((from||to)?(from||'start')+'_to_'+(to||getTodayStr()):getTodayStr())+'.csv';
+      document.body.appendChild(a); a.click(); a.remove();
+      if(!manual) localStorage.setItem(LAST,String(Date.now()));
+      say('✅ Backup download hua: '+data.length+' rows. Downloads folder check karo');
+    }catch(e){ say('⚠️ Backup FAIL: '+e.message,'#dc2626',9000); }
+    finally{ busy=false; }
+  }
+  function parse(s){
+    const out=[]; let row=[], v='', q=false;
+    s=s.replace(/^\ufeff/,'');
+    for(let i=0;i<s.length;i++){
+      const c=s[i];
+      if(q){ if(c==='"'){ if(s[i+1]==='"'){v+='"';i++;} else q=false; } else v+=c; }
+      else if(c==='"') q=true;
+      else if(c===','){ row.push(v); v=''; }
+      else if(c==='\n'){ row.push(v); out.push(row); row=[]; v=''; }
+      else if(c!=='\r') v+=c;
+    }
+    if(v!==''||row.length){ row.push(v); out.push(row); }
+    return out;
+  }
+  function group(text,fileName){
+    const rows=parse(text), head=rows.shift()||[], g={};
+    const fromName=Object.keys(T).find(t=>fileName.startsWith('backup_'+t+'_'));
+    for(const r of rows){
+      const o={}; let t=fromName;
+      head.forEach((h,i)=>{ if(h==='_table') t=r[i]; else o[h]=(r[i]===NUL||r[i]===''||r[i]===undefined)?(r[i]===''&&!fromName?undefined:null):r[i]; });
+      if(!T[t]) continue;
+      Object.keys(o).forEach(k=>{ if(o[k]===undefined) delete o[k]; });
+      // purani backup_ files me sab khali = null; nayi file me "" asli khali text hai
+      if(!fromName) head.forEach((h,i)=>{ if(h!=='_table' && r[i]==='' && !(h in o) && ownCol(rows,head,t,h)) o[h]=''; });
+      (g[t]=g[t]||[]).push(o);
+    }
+    return g;
+  }
+  const colCache=new WeakMap();
+  function ownCol(rows,head,t,h){
+    let m=colCache.get(rows); if(!m) colCache.set(rows,m={});
+    if(!m[t]){ const ti=head.indexOf('_table'); m[t]=new Set(); rows.forEach(r=>{ if(r[ti]===t) head.forEach((c,i)=>{ if(r[i]!=='') m[t].add(c); }); }); }
+    return m[t].has(h);
+  }
+  async function restore(file){
+    if(busy||!file) return; busy=true;
+    try{
+      const g=group(await file.text(),file.name), names=Object.keys(g);
+      if(!names.length) throw new Error('is file me pehchana hua data nahi');
+      if(!confirm('Restore karna hai?\n'+names.map(t=>t+': '+g[t].length).join('\n')+'\n\nSirf missing rows judengi, maujooda data nahi badlega.')) return;
+      const done=[], fail=[];
+      for(const t of names){
+        let added=0;
+        for(let i=0;i<g[t].length;i+=500){
+          const r=await fetch(SUPABASE_URL+'/rest/v1/'+t+'?on_conflict='+T[t],{method:'POST',headers:H({'Content-Type':'application/json',Prefer:'resolution=ignore-duplicates,return=representation'}),body:JSON.stringify(g[t].slice(i,i+500))});
+          if(!r.ok){ fail.push(t+': '+(await r.text()).slice(0,150)); break; }
+          added+=(await r.json()).length;
+        }
+        done.push(t+': '+added+' wapas aayi');
+      }
+      alert('Restore\n'+done.join('\n')+(fail.length?'\n\nFAIL:\n'+fail.join('\n'):''));
+      if(!fail.length) location.reload();
+    }catch(e){ say('⚠️ Restore FAIL: '+e.message,'#dc2626',9000); }
+    finally{ busy=false; }
+  }
+  // sabse haal ka sham 6 baje (device ka time)
+  function slot(){ const d=new Date(); if(d.getHours()<18) d.setDate(d.getDate()-1); d.setHours(18,0,0,0); return d.getTime(); }
+  function daily(){
+    if(document.visibilityState!=='visible'||localStorage.getItem(ON)!=='1'||!localStorage.getItem('sp_auth')) return;
+    if((Number(localStorage.getItem(LAST))||0)<slot()) backup();
+  }
+  document.addEventListener('DOMContentLoaded',()=>{
+    const at=document.getElementById('dmBackupBtn'); if(!at) return;
+    const d=document.createElement('div');
+    d.style.cssText='margin-top:10px;font-size:12px;font-weight:700';
+    d.innerHTML='<label style="display:flex;gap:8px;align-items:center;margin-bottom:8px"><input type="checkbox" id="abOn"> Is device me roz sham 6 baje auto CSV backup</label>'
+      +'<div>♻️ CSV se restore:</div><input type="file" id="abFile" accept=".csv">';
+    at.after(d);
+    const on=d.querySelector('#abOn');
+    on.checked=localStorage.getItem(ON)==='1';
+    on.onchange=()=>{ localStorage.setItem(ON,on.checked?'1':'0'); if(on.checked&&!Number(localStorage.getItem(LAST))) localStorage.setItem(LAST,String(slot())); daily(); };
+    d.querySelector('#abFile').onchange=e=>{ restore(e.target.files[0]); e.target.value=''; };
+    setTimeout(daily,5000); setInterval(daily,60000);
+  });
+  document.addEventListener('visibilitychange',daily);
+  const val=id=>(document.getElementById(id)||{}).value||'';
+  window._spBk={group,cell,manual:()=>backup(val('dmBackupFrom'),val('dmBackupTo'),true)};
+})();
 </script>
 </body>
 </html>
