@@ -3065,7 +3065,7 @@ async function returnsLoad(forceRefresh){
   // hoti hai — isliye poori (abhi tak un-cleared) cloud list laate hain.
   // Archived (cleared_at set) rows scanner list me nahi aati — sirf Reports/Data Manager me dikhti hain
   const _hist=await _clearedColSupported('returns');
-  const fetched=await sbReq('GET','returns',null,'select='+_CLOUD_SELECT_MAP['returns']+(_hist?'&cleared_at=is.null':'')+'&order=ts.desc&limit=5000').catch(()=>null);
+  const fetched=await _sbPagedGet('returns','select='+_CLOUD_SELECT_MAP['returns']+(_hist?'&cleared_at=is.null':''),'ts.desc,awb.asc').catch(()=>null);
   if(fetched===null){
     toast('⚠️ Returns cloud se load nahi ho paaye — cloud-only mode mein local fallback nahi hai, dobara try karo','#dc2626',6000);
     _allReturnRows=[]; returnList=[]; returnConfirmedTotal=0;
@@ -3564,7 +3564,7 @@ async function confirmOK() {
 }
 function confirmCancel() {
   document.getElementById('confirmModal').style.display = 'none';
-  if(_confirmContext && _confirmContext.awb) _pendingCancelAWBs.delete(_confirmContext.awb);
+  if(_confirmContext && _confirmContext.awb && typeof _pendingCancelAWBs!=='undefined') _pendingCancelAWBs.delete(_confirmContext.awb);
   _confirmContext = null;
 }
 document.getElementById('confirmModal').addEventListener('click', function(e) {
@@ -6676,7 +6676,7 @@ async function cancelsLoad(forceRefresh){
   // par khaali hoti hai — isliye poori (abhi tak un-cleared) cloud list laate hain.
   // Archived (cleared_at set) rows scanner list me nahi aati — sirf Reports/Data Manager me dikhti hain
   const _hist=await _clearedColSupported('cancels');
-  const rows=await sbReq('GET','cancels',null,'select='+_CLOUD_SELECT_MAP['cancels']+(_hist?'&cleared_at=is.null':'')+'&order=ts.desc&limit=5000');
+  const rows=await _sbPagedGet('cancels','select='+_CLOUD_SELECT_MAP['cancels']+(_hist?'&cleared_at=is.null':''),'ts.desc,awb.asc');
   if(rows===null){
     toast('⚠️ Cancels cloud se load nahi ho paaye ('+(window._lastSbError||'error')+') — cloud-only mode mein local fallback nahi hai, dobara try karo','#dc2626',7000);
     cancelList=[];cancelFoundTotal=0;cancelRenderList();
@@ -15031,15 +15031,15 @@ async function stockToolShowLive(){
     window._priorRowsCache[monthKey]=priorRows;
   } else {
     masterRows=await sbReq('GET','live_stock_master',null,'select=product,category,opening_stock,return_opening_stock&order=category.asc');
-    dailyRows=await sbReq('GET','live_stock_daily',null,'select=product,day,dispatch,rework,purchase,returns&month_key=eq.'+monthKey+'&limit=5000');
-    overrideRows=await sbReq('GET','live_stock_opening_override',null,'select=product,sheet,value&month_key=eq.'+monthKey+'&limit=5000');
+    dailyRows=await _sbPagedGet('live_stock_daily','select=product,day,dispatch,rework,purchase,returns&month_key=eq.'+monthKey,'product.asc,day.asc');
+    overrideRows=await _sbPagedGet('live_stock_opening_override','select=product,sheet,value&month_key=eq.'+monthKey,'product.asc,sheet.asc');
     // Fetch every prior month's daily rows too, so opening stock auto-carries forward month to month.
     // Cached in-memory: past months never change, so re-fetch only if not already pulled this session.
     window._priorRowsCache = window._priorRowsCache || {};
     if(window._priorRowsCache[monthKey]){
       priorRows = window._priorRowsCache[monthKey];
     } else {
-      priorRows=await sbReq('GET','live_stock_daily',null,'select=product,month_key,dispatch,rework,purchase,returns&month_key=lt.'+monthKey+'&limit=20000');
+      priorRows=await _sbPagedGet('live_stock_daily','select=product,month_key,dispatch,rework,purchase,returns&month_key=lt.'+monthKey,'month_key.asc,product.asc,day.asc');
       if(priorRows) window._priorRowsCache[monthKey]=priorRows;
     }
     if(masterRows && dailyRows) idbCacheSet(_liveCacheKey,{masterRows,dailyRows,priorRows:priorRows||[],overrideRows:overrideRows||[]}).catch(()=>{});
@@ -16528,7 +16528,7 @@ async function siRptDeleteSelected(){
   toast('🗑️ ' + checked.length + ' rows (' + totalQty + ' qty) delete ho gaye','#6b7280');
   const wrap = document.getElementById('siRptListWrap');
   if(wrap){ _repUnsetLandscape(wrap); }
-  siRenderReport && siRenderReport();
+  if(typeof siRenderReport==='function') siRenderReport();
 }
 function fmtDateShort(d){
   if(!d) return '';
@@ -18719,5 +18719,24 @@ root.rbCamOpen=function(){root.ssOpen();};
 })();
 </script>
 
+<script>
+// Cloud check: address ke aakhir me #check lagao to result screen par aata hai
+async function _cloudCheck(){
+  if(location.hash!=='#check') return;
+  const box=document.createElement('div');
+  box.style.cssText='position:fixed;inset:0;z-index:200000;background:#fff;color:#000;padding:20px;overflow:auto;font:16px/1.6 monospace;white-space:pre-wrap';
+  box.textContent='Cloud check chal raha hai... (screenshot lene se pehle KHATAM ka wait karein)\n';
+  document.body.appendChild(box);
+  for(const [t,col] of [['orders','date'],['dispatch','order_date'],['cancels','date'],['returns','date']]){
+    window._lastSbError='';
+    const t0=Date.now();
+    const r=await sbReq('GET',t,null,'select='+col+'&order='+col+'.desc.nullslast&limit=1');
+    box.textContent+='\n'+t+': '+(r===null?'FAIL - '+(window._lastSbError||'wajah nahi mili'):r.length?'OK, latest date '+r[0][col]:'0 rows (khaali)')+' ('+(Date.now()-t0)+' ms)';
+  }
+  box.textContent+='\n\nKHATAM. Is screen ka screenshot bhej dijiye.';
+}
+window.addEventListener('load',_cloudCheck);
+window.addEventListener('hashchange',_cloudCheck);
+</script>
 </body>
 </html>
