@@ -9,10 +9,10 @@
   const read=()=>{try{return JSON.parse(localStorage.getItem(KEY));}catch(e){return null;}};
   const save=d=>localStorage.setItem(KEY,JSON.stringify({a:d.access_token,r:d.refresh_token,exp:Date.now()+d.expires_in*1000}));
   const authCall=(grant,body)=>realFetch(SUPABASE_URL+'/auth/v1/token?grant_type='+grant,{method:'POST',headers:{apikey:SUPABASE_KEY,'Content-Type':'application/json'},body:JSON.stringify(body)});
-  let refreshing=null;
+  let refreshing=null, closed=false; // closed: user ne login box band kiya
   async function token(){
     const s=read();
-    if(!s){ showLogin(); throw new Error('Login zaroori hai'); }
+    if(!s){ if(!closed) showLogin(); throw new Error('Login zaroori hai'); }
     if(s.exp-Date.now()>60000) return s.a;
     if(!refreshing) refreshing=(async()=>{
       const res=await authCall('refresh_token',{refresh_token:s.r});
@@ -34,12 +34,14 @@
     if(!document.body){ document.addEventListener('DOMContentLoaded',showLogin); return; }
     if(document.getElementById('spLogin')) return;
     const o=document.createElement('div'); o.id='spLogin';
-    o.style.cssText='position:fixed;inset:0;z-index:300000;background:#1e1b4b;display:flex;align-items:center;justify-content:center;padding:16px';
-    const inp='width:100%;box-sizing:border-box;padding:12px;margin-top:10px;border:1px solid #cbd5e1;border-radius:8px;font-size:16px';
-    o.innerHTML='<div style="background:#fff;color:#0f172a;border-radius:14px;padding:24px;width:320px;max-width:100%">'
+    o.style.cssText='position:fixed;inset:0;z-index:300000;background:rgba(255,255,255,.18);-webkit-backdrop-filter:blur(9px);backdrop-filter:blur(9px);display:flex;align-items:center;justify-content:center;padding:16px';
+    const inp='width:100%;box-sizing:border-box;padding:12px;margin-top:10px;border:1px solid rgba(109,40,217,.3);border-radius:10px;font-size:16px;background:rgba(255,255,255,.75);color:#0f172a';
+    o.innerHTML='<div style="position:relative;background:rgba(255,255,255,.55);-webkit-backdrop-filter:blur(20px) saturate(160%);backdrop-filter:blur(20px) saturate(160%);border:1px solid rgba(255,255,255,.8);box-shadow:0 16px 48px rgba(49,46,129,.25);color:#0f172a;border-radius:20px;padding:26px;width:320px;max-width:100%;box-sizing:border-box">'
+      +'<button id="spClose" type="button" aria-label="Band karo" style="position:absolute;right:12px;top:10px;border:0;background:none;font-size:20px;cursor:pointer;color:#475569">✕</button>'
       +'<div style="font-size:20px;font-weight:800">🔒 Seller Pro Login</div>'
       +'<input id="spEmail" type="email" placeholder="Email" autocomplete="username" style="'+inp+'">'
-      +'<input id="spPass" type="password" placeholder="Password" autocomplete="current-password" style="'+inp+'">'
+      +'<div style="position:relative"><input id="spPass" type="password" placeholder="Password" autocomplete="current-password" style="'+inp+';padding-right:52px">'
+      +'<button id="spEye" type="button" aria-label="Password dikhao ya chhupao" style="position:absolute;right:6px;top:15px;width:40px;height:36px;border:0;background:none;font-size:20px;cursor:pointer">👁️</button></div>'
       +'<div id="spErr" style="color:#dc2626;font-size:13px;margin-top:8px"></div>'
       +'<button id="spBtn" style="'+inp+';background:#6d28d9;color:#fff;font-weight:700;border:0">Login</button></div>';
     document.body.appendChild(o);
@@ -52,15 +54,26 @@
         save(d); location.reload();
       }catch(e){ err.textContent='Internet check karo: '+e.message; }
     };
+    document.getElementById('spEye').onclick=()=>{
+      const i=document.getElementById('spPass'), show=i.type==='password';
+      i.type=show?'text':'password';
+      document.getElementById('spEye').textContent=show?'🙈':'👁️';
+    };
+    document.getElementById('spClose').onclick=()=>{ closed=true; o.remove(); };
     document.getElementById('spBtn').onclick=go;
     document.getElementById('spPass').onkeydown=e=>{ if(e.key==='Enter') go(); };
   }
   document.addEventListener('DOMContentLoaded',()=>{
-    if(!read()){ showLogin(); return; }
-    const b=document.createElement('button'); b.textContent='Logout';
-    b.style.cssText='position:fixed;left:8px;bottom:8px;z-index:9999;font-size:11px;padding:4px 8px;opacity:.7';
-    b.onclick=()=>{ if(confirm('Logout karna hai?')){ localStorage.removeItem(KEY); location.reload(); } };
+    const b=document.createElement('button'); b.id='spAuthBtn';
+    const logged=!!read();
+    b.textContent=logged?'🚪 Logout':'🔑 Login';
+    b.style.cssText='position:fixed;right:10px;bottom:calc(52px + env(safe-area-inset-bottom,0px));z-index:9000;font-size:13px;font-weight:700;padding:8px 14px;border-radius:999px;border:1px solid rgba(109,40,217,.35);background:rgba(255,255,255,.85);color:#4c1d95;box-shadow:0 4px 12px rgba(0,0,0,.12);cursor:pointer';
+    b.onclick=()=>{
+      if(!read()){ closed=false; showLogin(); return; }
+      if(confirm('Logout karna hai?')){ localStorage.removeItem(KEY); location.reload(); }
+    };
     document.body.appendChild(b);
+    if(!logged) showLogin();
   });
 })();
 </script>
@@ -2338,7 +2351,7 @@ body.dark .sp-inf2d{box-shadow:0 6px 32px rgba(0,0,0,.4);}
         </div>
 
         <!-- Date Range Section -->
-        <div style="background:#fef3c7;border:1.5px solid #fde68a;border-radius:12px;padding:12px;margin-bottom:12px">
+        <div id="dmDDDateBox" style="background:#fef3c7;border:1.5px solid #fde68a;border-radius:12px;padding:12px;margin-bottom:12px">
           <div style="font-size:11px;font-weight:800;color:#92400e;margin-bottom:10px;display:flex;align-items:center;gap:5px">📅 Date Range Filter <span style="font-size:10px;font-weight:600;opacity:.7">(optional)</span></div>
           <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">
             <div>
@@ -7186,21 +7199,20 @@ async function _cloudClearDispatch(){
   if(!SUPABASE_ENABLED) return;
   const _h={'apikey':SUPABASE_KEY,'Authorization':'Bearer '+SUPABASE_KEY,'Prefer':'return=minimal'};
   try{
-    await fetch(SUPABASE_URL+'/rest/v1/dispatch?order_id=not.is.null',{method:'DELETE',headers:_h});
-    await fetch(SUPABASE_URL+'/rest/v1/dispatch?order_id=is.null',{method:'DELETE',headers:_h});
-    await fetch(SUPABASE_URL+'/rest/v1/dispatch?order_id=eq.',{method:'DELETE',headers:_h});
+    const res=await fetch(SUPABASE_URL+'/rest/v1/dispatch?order_date=eq.'+getTodayStr(),{method:'DELETE',headers:_h});
+    if(!res.ok) toast('⚠️ Cloud delete fail','#dc2626',6000);
   }catch(e){console.warn('[Dispatch] Clear error:',e);}
 }
 async function dispClear(){
-  if(SUPABASE_ENABLED && !await _backupBeforeDelete('dispatch','')) return false;
-  dispatchData=[];
-  await idbCacheSet('dispatch_data', []).catch(()=>{});
+  if(SUPABASE_ENABLED && !await _backupBeforeDelete('dispatch','order_date=eq.'+getTodayStr())) return false;
   await _cloudClearDispatch();
+  dispatchData=dispatchData.filter(r=>(r.orderDate||r.order_date||'')!==getTodayStr());
+  await idbCacheSet('dispatch_data', dispatchData).catch(()=>{});
   rtoUpdateExcelStatus();
   rtoUpdateCardSheetStatus();
 }
 async function rtoPacketIdClear(){
-  const ok=await siConfirm({icon:'📦',title:'Packet ID Data Clear Karo?',msg:'Saara Packet ID data permanently delete ho jaayega. Yeh wapas nahi aayega.',okLabel:'🗑️ Clear',okColor:'linear-gradient(135deg,#dc2626,#ef4444)'});
+  const ok=await siConfirm({icon:'📦',title:'Packet ID Data Clear Karo?',msg:'Sirf AAJ ka Packet ID data delete hoga. Purana data Supabase se delete karo.',okLabel:'🗑️ Clear',okColor:'linear-gradient(135deg,#dc2626,#ef4444)'});
   if(!ok) return;
   if(await dispClear()===false) return;
   rtoUpdateCardSheetStatus();
@@ -10202,7 +10214,26 @@ function dmShowDateDelete(type){
     if(ps) ps.value='';
     if(pb) pb.style.display=(['orders','cancels','returns'].includes(resolvedType))?'block':'none'; }
   document.getElementById('dmDDPreviewCount').textContent=total===null?'Date select karo':total+' records';
+  // Orders/cancels/returns/Pkt ID: date chunne ki zaroorat nahi, sirf aaj ka data
+  const todayOnly=['orders','cancels','returns','dispatch'].includes(resolvedType);
+  const box=document.getElementById('dmDDDateBox');
+  box.style.display=todayOnly?'none':'block';
+  if(todayOnly){
+    document.getElementById('dmDDFrom').value=getTodayStr();
+    document.getElementById('dmDDUpto').value=getTodayStr();
+    _dmTodayMeta();
+  }
   document.getElementById('dmDateDeleteModal').style.display='flex';
+}
+async function _dmTodayMeta(){
+  const type=_dmDeleteType, el=document.getElementById('dmDDMeta'), plat=_dmDDPlatform();
+  el.textContent='Sirf AAJ ('+getTodayStr()+') ka data delete hoga — ginti ho rahi hai...';
+  const col=type==='dispatch'?'order_date':'date';
+  let q='select='+col+'&'+col+'=eq.'+getTodayStr();
+  if(plat) q+='&'+(plat==='meesho'?'or=(platform.eq.meesho,platform.is.null)':'platform=eq.'+plat);
+  const rows=await _sbPagedGet(type,q,col+'.asc');
+  if(_dmDeleteType!==type) return;
+  el.textContent='Sirf AAJ ('+getTodayStr()+') ka data delete hoga: '+(rows===null?'ginti nahi ho payi':rows.length+' records')+'. Purana data Supabase se.';
 }
 function _dmPlatOf(r){ return String((r&&r.platform)||'meesho').toLowerCase(); }
 function _dmPlatMatch(r,p){ return !p||_dmPlatOf(r)===p; }
@@ -10212,6 +10243,7 @@ function _dmDDPlatform(){
 }
 function dmDDPreview(){
   if(!_dmDeleteType)return;
+  if(['orders','cancels','returns','dispatch'].includes(_dmDeleteType)){ _dmTodayMeta(); return; }
   if(_dmDeleteType==='live_stock'){
     const from=document.getElementById('dmDDFrom').value;
     const upto=document.getElementById('dmDDUpto').value;
@@ -10318,7 +10350,7 @@ async function _backupBeforeDelete(table,qs){
 let _dmPendingDateDelete=null;
 async function _dmExecuteDateDelete(from,upto,platform){
   platform=platform||'';
-  if(['orders','cancels','returns'].includes(_dmDeleteType) && (from!==getTodayStr()||upto!==getTodayStr())){
+  if(['orders','cancels','returns','dispatch'].includes(_dmDeleteType) && (from!==getTodayStr()||upto!==getTodayStr())){
     toast('🔒 Yahan se sirf AAJ ka data delete hota hai. Purana data Supabase se delete karo.','#dc2626',7000);
     _dmDeleteType=null; return;
   }
@@ -10543,7 +10575,7 @@ async function dmPasscodeConfirm(){
   for(const s of DM_STORES){
     const t=s.cloud==='shipped'?'orders':s.cloud;
     if(_DEL_ORDER[t] && !await _backupBeforeDelete(t,'')) return;
-    if(!['orders','cancels','returns'].includes(t)) await cloudClear(s.cloud).catch(()=>{}); // purana data app se delete nahi hota
+    if(!['orders','cancels','returns','dispatch'].includes(t)) await cloudClear(s.cloud).catch(()=>{}); // purana data app se delete nahi hota
   }
   await cloudClear('sku_master').catch(()=>{});
   skuMaster={};
