@@ -4958,6 +4958,12 @@ const _CLOUD_SELECT_MAP={
 };
 async function cloudGetAll(table){
   if(!SUPABASE_ENABLED) return null;
+  const ORDER={orders:'date.desc,awb.asc',dispatch:'order_date.desc,order_id.asc,packet_id.asc'}[table];
+  if(ORDER){ // page fail ho to null (adhoora data nahi)
+    const s=_CLOUD_SELECT_MAP[table];
+    const all=await _sbPagedGet(table,s?'select='+s:'',ORDER);
+    return all&&all.length?all:null;
+  }
   const PAGE = 1000;
   let allRows = [];
   let offset = 0;
@@ -9631,16 +9637,16 @@ async function dmRefreshCloud(forceRefresh){
   const sel_o=_CLOUD_SELECT_MAP['orders']||'';
   const sel_c=_CLOUD_SELECT_MAP['cancels']||'';
   const sel_d=_CLOUD_SELECT_MAP['dispatch']||'';
-  const oParams='limit=1000'+(sel_o?'&select='+sel_o:'')+(dateFrom?'&date=gte.'+dateFrom:'')+(dateTo?'&date=lte.'+dateTo:'');
-  const cParams='limit=1000'+(sel_c?'&select='+sel_c:'')+(dateFrom?'&date=gte.'+dateFrom:'')+(dateTo?'&date=lte.'+dateTo:'');
+  const oParams=''+(sel_o?'&select='+sel_o:'')+(dateFrom?'&date=gte.'+dateFrom:'')+(dateTo?'&date=lte.'+dateTo:'');
+  const cParams=''+(sel_c?'&select='+sel_c:'')+(dateFrom?'&date=gte.'+dateFrom:'')+(dateTo?'&date=lte.'+dateTo:'');
   const sel_r=_CLOUD_SELECT_MAP['returns']||'';
-  const rParams='limit=1000'+(sel_r?'&select='+sel_r:'')+(dateFrom?'&date=gte.'+dateFrom:'')+(dateTo?'&date=lte.'+dateTo:'');
-  const dParams='limit=1000'+(sel_d?'&select='+sel_d:'')+(dateFrom?'&order_date=gte.'+dateFrom:'')+(dateTo?'&order_date=lte.'+dateTo:'');
+  const rParams=''+(sel_r?'&select='+sel_r:'')+(dateFrom?'&date=gte.'+dateFrom:'')+(dateTo?'&date=lte.'+dateTo:'');
+  const dParams=''+(sel_d?'&select='+sel_d:'')+(dateFrom?'&order_date=gte.'+dateFrom:'')+(dateTo?'&order_date=lte.'+dateTo:'');
   const [rawOrders,rawCancels,rawReturns,rawDispatch]=await Promise.all([
-    sbReq('GET','orders',null,oParams),
-    sbReq('GET','cancels',null,cParams),
-    sbReq('GET','returns',null,rParams),
-    sbReq('GET','dispatch',null,dParams)
+    _sbPagedGet('orders',oParams.replace(/^&/,''),'date.desc,awb.asc'),
+    _sbPagedGet('cancels',cParams.replace(/^&/,''),'date.desc,awb.asc'),
+    _sbPagedGet('returns',rParams.replace(/^&/,''),'date.desc,awb.asc'),
+    _sbPagedGet('dispatch',dParams.replace(/^&/,''),'order_date.desc,order_id.asc,packet_id.asc')
   ]);
   // sbReq null lautata hai sirf jab network/HTTP error ho — [] lautata hai jab
   // sach mein 0 rows hain. In dono ko mix karna hi galat "data gayab" dikhata hai.
@@ -10481,6 +10487,24 @@ const _DL_LIVE={
   lQtyPdf:()=>_qtyPages().sort(lPageCmp)
 };
 const _dlBusy={};
+// Screen ke beech "PDF ban rahi hai" box: click hote hi dikhta hai, progress ke saath
+function _dlOverlay(msg,pct){
+  let o=document.getElementById('dlWait');
+  if(msg===null){ if(o) o.remove(); return; }
+  if(!o){
+    o=document.createElement('div'); o.id='dlWait';
+    o.style.cssText='position:fixed;inset:0;z-index:100000;background:rgba(15,23,42,.6);display:flex;align-items:center;justify-content:center;padding:16px';
+    o.innerHTML='<div style="background:#fff;color:#0f172a;border-radius:14px;padding:24px;width:340px;max-width:100%;text-align:center;font-weight:700">'
+      +'<div style="font-size:18px">⏳ PDF ban rahi hai...</div><div id="dlWaitMsg" style="margin:10px 0;font-size:14px"></div>'
+      +'<div style="height:10px;background:#e2e8f0;border-radius:5px;overflow:hidden"><div id="dlWaitBar" style="height:100%;width:0;background:#7c3aed"></div></div>'
+      +'<div style="margin-top:10px;font-size:12px;color:#64748b">Page band ya refresh mat karein</div></div>';
+    document.body.appendChild(o);
+  }
+  document.getElementById('dlWaitMsg').textContent=msg;
+  document.getElementById('dlWaitBar').style.width=pct+'%';
+}
+// screen ko update hone ka mauka (tab chhupa ho to wait nahi, warna browser bahut dheema kar deta hai)
+const _dlPaint=()=>document.hidden?Promise.resolve():new Promise(r=>setTimeout(r,30));
 async function _dlBuildAndSave(id){
   if(_dlBusy[id]) return;
   const a=document.getElementById(id); if(!a) return;
@@ -10488,7 +10512,11 @@ async function _dlBuildAndSave(id){
   if(!pages.length){ toast('Is PDF me koi label nahi hai','#dc2626'); return; }
   _dlBusy[id]=true; const label=a.textContent; a.textContent='⏳ PDF ban rahi hai...';
   try{
-    const blob=await pdfSortMultiSource(pages,null,{stamp:true});
+    _dlOverlay(pages.length+' labels ki taiyari...',0); await _dlPaint();
+    const blob=await pdfSortMultiSource(pages,null,{stamp:true,onProgress:async(i,n)=>{
+      _dlOverlay(i<n?'Label '+i+' / '+n:'File save ho rahi hai, thoda ruko...',Math.round(i/n*95));
+      await _dlPaint();
+    }});
     const url=URL.createObjectURL(blob);
     let name=_DL_NAMES[id];
     if(id==='lQtyPdf'){   // file naam me courier: "ekart large multi qty 09.40 am 17.10.2026.pdf"
@@ -10499,7 +10527,7 @@ async function _dlBuildAndSave(id){
     document.body.appendChild(t); t.click(); t.remove();
     setTimeout(()=>URL.revokeObjectURL(url),60000);
   }catch(e){ toast('❌ PDF fail: '+e.message,'#dc2626'); }
-  finally{ _dlBusy[id]=false; a.textContent=label; }
+  finally{ _dlBusy[id]=false; a.textContent=label; _dlOverlay(null); }
 }
 document.addEventListener('click',function(ev){
   const a=ev.target&&ev.target.closest?ev.target.closest('a'):null;
@@ -10580,7 +10608,10 @@ async function pdfSortMultiSource(pages, crop, opts){
     try{ font=await nd.embedFont(PDFLib.StandardFonts.HelveticaBold); when=_stampNowIST(); }
     catch(e){ console.warn('stamp font fail',e); }
   }
+  let nDone=0;
   for(const info of pages){
+    if(opts&&opts.onProgress&&nDone%10===0) await opts.onProgress(nDone,pages.length);
+    nDone++;
     if(!info) continue;
     let src = null;
     if(info.srcDoc){
@@ -10657,6 +10688,13 @@ async function pdfSortMultiSource(pages, crop, opts){
         stampOverlay=false;
       }
     }
+    // Bina invoice wala Meesho label (A4 ke upar label, neeche poora safed): safed hissa kaato,
+    // warna page lamba maan kar label chhota hota hai aur left-right margin bada ho jata hai
+    if(stampBox && optGet().auto && pg.getSize().height>700){
+      const{width:w,height:h}=pg.getSize();
+      const low=Math.max(0,stampBox.minY-_STAMP_BELOW-3);
+      pg.setCropBox(10, low, w-23, h-low-11);
+    }
     if(stampOverlay){
       try{ _drawPrintedAt(pg,font,when,stampBox); }catch(e){ console.warn('stamp fail',e); }
     }
@@ -10677,6 +10715,7 @@ async function pdfSortMultiSource(pages, crop, opts){
     done.push(info);
   }
   let out=await nd.save();
+  if(opts&&opts.onProgress) await opts.onProgress(pages.length,pages.length);
   out=await _fitSizes(out,done,optGet().auto);
   return new Blob([out],{type:'application/pdf'});
 }
@@ -13660,6 +13699,30 @@ function _repMapReturnRow(r){
 }
 // Cloud se returns: pehle server-side date/ts filter, aur agar us se kuch na mile to poori table scan karke
 // client-side filter (scanner ki tarah simple query) — taaki date-format ki koi gadbad Reports ko khaali na kare.
+// Period ke orders ke cancel (AWB ya Order ID se match). Manual cancel jiska order na mile, wo apni order/scan date se.
+function _netCancels(pool,orders,from,to){
+  const byAwb=new Map(), byOid=new Map();
+  pool.forEach(c=>{
+    if(!c||c.reprocessed) return;
+    if(c.awb) byAwb.set(c.awb,c);
+    if(c.orderId){ const k=String(c.orderId); if(!byOid.has(k)) byOid.set(k,[]); byOid.get(k).push(c); }
+  });
+  const out=[], used=new Set();
+  orders.forEach(o=>{
+    let c=byAwb.get(o.awb);
+    if(!c && o.orderId) c=(byOid.get(String(o.orderId))||[]).find(x=>!used.has(x)&&(!x.sku||!o.sku||x.sku===o.sku));
+    if(!c) return;
+    used.add(c);
+    out.push({...c,awb:o.awb,qty:o.qty||1,courier:o.courier||c.courier,sku:o.sku||c.sku,platform:o.platform||c.platform});
+  });
+  pool.forEach(c=>{
+    if(!c||c.reprocessed||!c.manual||used.has(c)) return;
+    const d=c.orderDate||c.date||'';
+    if((from&&d<from)||(to&&d>to)) return;
+    out.push(c);
+  });
+  return out;
+}
 async function _repFetchReturnsCloud(dFrom,dTo,openRange){
   const sel=_CLOUD_SELECT_MAP['returns']||'';
   const msFrom=new Date(dFrom+'T00:00:00+05:30').getTime();
@@ -13869,9 +13932,20 @@ async function repGenerate(){
   } else {
     filteredCancels=await _cancelsFallback(dateFrom,dateTo);
   }
+  // NET ke liye: period ke orders me se sirf UNHI orders ke cancel ghatao, chahe cancel baad me scan hua ho.
+  // (Cancel list/report pehle jaisi scan-date wali hi rehti hai)
+  let cancelPool=filteredCancels;
+  if(SUPABASE_ENABLED && dateTo && dateTo<getTodayStr()){
+    const later=await _sbPagedGet('cancels','date=gt.'+dateTo+'&select='+_CLOUD_SELECT_MAP['cancels'],'date.desc,awb.asc');
+    if(later===null) toast('⚠️ Baad ke cancel load nahi hue — Net me cancel kam ghate honge, report dobara banao','#dc2626',7000);
+    else cancelPool=filteredCancels.concat(later.map(r=>({...r,
+      orderId:r.order_id||r.orderId||'', productName:r.product_name||r.productName||'',
+      orderDate:r.order_date||r.orderDate||'', platform:r.platform||'meesho'})));
+  }
+  const netCancels=_netCancels(cancelPool,orders,dateFrom,dateTo);
   if(_stale()) return;
   const cancelledAWBs = new Set(
-    filteredCancels
+    netCancels
       .filter(r => !r.reprocessed)
       .map(r => r.awb)
   );
@@ -13939,14 +14013,14 @@ async function repGenerate(){
   // sirf real matched orders hi count hone chahiye) — sirf cancel count add
   // kar rahe hain, taaki har courier ka Cancel apne Disp se zyada na ho jaaye.
   const _orderAWBSetForCourier=new Set(orders.map(r=>r.awb));
-  filteredCancels.forEach(r=>{
+  netCancels.forEach(r=>{
     if(r.awb && _orderAWBSetForCourier.has(r.awb)) return; // already orders.forEach mein count ho chuka
     const ck=r.courier||'Unknown';
     if(!courierMap.has(ck))courierMap.set(ck,{disp:0,cancel:0});
     courierMap.get(ck).cancel+=(r.qty||1);
   });
   const totalOrders=orders.reduce((s,r)=>s+(r.qty||1),0);
-  const totalCancel=filteredCancels.reduce((s,r)=>s+(r.qty||1),0);
+  const totalCancel=netCancels.reduce((s,r)=>s+(r.qty||1),0);
   const totalNet=totalOrders-totalCancel;
   document.getElementById('repTotalDisp').textContent=totalOrders;
   document.getElementById('repTotalCancel').textContent=totalCancel;
@@ -13995,11 +14069,11 @@ async function repGenerate(){
   // hota tha. Manual Cancel entries ka AWB fake hota hai (MAN-...) jo kabhi
   // kisi real order se match nahi karta — isliye unka qty kabhi kisi product
   // ke cancel column mein (na Report mein, na Dashboard Sheet mein) aata tha.
-  // Returns ki tarah ab yahan bhi seedha filteredCancels loop karke, jo AWB
+  // Returns ki tarah ab yahan bhi seedha netCancels loop karke, jo AWB
   // kisi real order se match nahi hua unka qty product-name se cancel column
   // mein daal rahe hain (double-count na ho isliye already-matched AWB skip).
   const _orderAWBSet=new Set(orders.map(r=>r.awb));
-  filteredCancels.forEach(r=>{
+  netCancels.forEach(r=>{
     if(r.awb && _orderAWBSet.has(r.awb)) return; // already orders.forEach mein count ho chuka
     const cn=normalizeProdName(r.productName||skuLookup(r.sku)||r.sku||'(Unknown)');
     if(!productMap.has(cn)){const z=ZERO_ROW();z.product=cn;productMap.set(cn,z);}
