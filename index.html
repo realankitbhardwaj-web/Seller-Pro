@@ -7129,6 +7129,7 @@ async function _cloudClearDispatch(){
   }catch(e){console.warn('[Dispatch] Clear error:',e);}
 }
 async function dispClear(){
+  if(SUPABASE_ENABLED && !await _backupBeforeDelete('dispatch','')) return false;
   dispatchData=[];
   await idbCacheSet('dispatch_data', []).catch(()=>{});
   await _cloudClearDispatch();
@@ -7138,7 +7139,7 @@ async function dispClear(){
 async function rtoPacketIdClear(){
   const ok=await siConfirm({icon:'📦',title:'Packet ID Data Clear Karo?',msg:'Saara Packet ID data permanently delete ho jaayega. Yeh wapas nahi aayega.',okLabel:'🗑️ Clear',okColor:'linear-gradient(135deg,#dc2626,#ef4444)'});
   if(!ok) return;
-  dispClear();
+  if(await dispClear()===false) return;
   rtoUpdateCardSheetStatus();
   toast('🗑️ Packet ID data clear ho gaya','#ea580c');
 }
@@ -7497,7 +7498,7 @@ function rtoClearExcelProtected(){
 async function clearOTPConfirm(){
   clearOTPCancel();
   toast('⏳ Cloud se delete ho raha hai...','#6b7280',2000);
-  await dispClear();
+  if(await dispClear()===false) return;
   toast('🗑️ Packet ID Sheet clear ho gaya','#6b7280');
   if(document.getElementById('dataView')&&document.getElementById('dataView').classList.contains('active')){
     dmRefreshCloud(true).catch(()=>{});
@@ -10254,6 +10255,10 @@ async function _backupBeforeDelete(table,qs){
 let _dmPendingDateDelete=null;
 async function _dmExecuteDateDelete(from,upto,platform){
   platform=platform||'';
+  if(['orders','cancels','returns'].includes(_dmDeleteType) && (from!==getTodayStr()||upto!==getTodayStr())){
+    toast('🔒 Yahan se sirf AAJ ka data delete hota hai. Purana data Supabase se delete karo.','#dc2626',7000);
+    _dmDeleteType=null; return;
+  }
   if(_DEL_ORDER[_dmDeleteType]){
     const col=_dmDeleteType==='dispatch'?'order_date':'date', q=[];
     if(from) q.push(col+'=gte.'+from);
@@ -10475,7 +10480,7 @@ async function dmPasscodeConfirm(){
   for(const s of DM_STORES){
     const t=s.cloud==='shipped'?'orders':s.cloud;
     if(_DEL_ORDER[t] && !await _backupBeforeDelete(t,'')) return;
-    await cloudClear(s.cloud).catch(()=>{});
+    if(!['orders','cancels','returns'].includes(t)) await cloudClear(s.cloud).catch(()=>{}); // purana data app se delete nahi hota
   }
   await cloudClear('sku_master').catch(()=>{});
   skuMaster={};
