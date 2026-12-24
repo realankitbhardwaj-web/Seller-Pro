@@ -10207,8 +10207,8 @@ async function dmDateDeleteConfirm(){
   const from=document.getElementById('dmDDFrom').value;
   const upto=document.getElementById('dmDDUpto').value;
   const platform=_dmDDPlatform();
-  if(!from&&!upto&&!platform){
-    toast('⚠️ Pehle date ya platform select karo — bina filter ke delete nahi hoga','#dc2626',3000);
+  if(!from||!upto||from>upto){
+    toast('⚠️ From aur Upto dono date sahi se chuno — warna purana saara data delete ho sakta hai','#dc2626',5000);
     return;
   }
   document.getElementById('dmDateDeleteModal').style.display='none';
@@ -10234,9 +10234,33 @@ async function dmDateDeleteConfirm(){
   modal.style.display='flex';
   setTimeout(()=>inp.focus(),100);
 }
+// Delete se pehle jo data hatne wala hai uski CSV download hoti hai. Backup na bane to delete nahi hota.
+const _DEL_ORDER={orders:'date.asc,awb.asc',cancels:'date.asc,awb.asc',returns:'date.asc,awb.asc',dispatch:'order_id.asc,packet_id.asc',stock_in:'date.asc,id.asc'};
+function _csvDownload(name,rows){
+  const cols=[...new Set(rows.flatMap(r=>Object.keys(r)))];
+  const cell=v=>'"'+String(v==null?'':v).replace(/"/g,'""')+'"';
+  const txt='\ufeff'+[cols.join(',')].concat(rows.map(r=>cols.map(c=>cell(r[c])).join(','))).join('\r\n');
+  const a=document.createElement('a');
+  a.href=URL.createObjectURL(new Blob([txt],{type:'text/csv'})); a.download=name;
+  document.body.appendChild(a); a.click(); a.remove();
+}
+async function _backupBeforeDelete(table,qs){
+  const rows=await _sbPagedGet(table,qs,_DEL_ORDER[table]);
+  if(rows===null){ toast('❌ Backup nahi bana, isliye delete ROK diya','#dc2626',8000); return false; }
+  if(!rows.length) return true;
+  _csvDownload('backup_'+table+'_'+getTodayStr()+'_'+Date.now()+'.csv',rows);
+  return window.confirm(table.toUpperCase()+': cloud se '+rows.length+' rows PERMANENTLY delete hongi.\nBackup CSV download ho gayi hai, check kar lo.\n\nDelete karna hai?');
+}
 let _dmPendingDateDelete=null;
 async function _dmExecuteDateDelete(from,upto,platform){
   platform=platform||'';
+  if(_DEL_ORDER[_dmDeleteType]){
+    const col=_dmDeleteType==='dispatch'?'order_date':'date', q=[];
+    if(from) q.push(col+'=gte.'+from);
+    if(upto) q.push(col+'=lte.'+upto);
+    if(platform) q.push(platform==='meesho'?'or=(platform.eq.meesho,platform.is.null)':'platform=eq.'+encodeURIComponent(platform));
+    if(!await _backupBeforeDelete(_dmDeleteType,q.join('&'))){ _dmDeleteType=null; return; }
+  }
   const _pl=platform?(' ['+platform.toUpperCase()+']'):'';
   const fromMs=from?(new Date(from+'T00:00:00+05:30').getTime()):null;
   const uptoMs=upto?(new Date(upto+'T23:59:59+05:30').getTime()):null;
@@ -10448,7 +10472,11 @@ async function dmPasscodeConfirm(){
     if(pending) await _dmExecuteDateDelete(pending.from,pending.upto,pending.platform);
     return;
   }
-  for(const s of DM_STORES) await cloudClear(s.cloud).catch(()=>{});
+  for(const s of DM_STORES){
+    const t=s.cloud==='shipped'?'orders':s.cloud;
+    if(_DEL_ORDER[t] && !await _backupBeforeDelete(t,'')) return;
+    await cloudClear(s.cloud).catch(()=>{});
+  }
   await cloudClear('sku_master').catch(()=>{});
   skuMaster={};
   await idbCacheClear('sku_master_cache').catch(()=>{});
@@ -18737,6 +18765,53 @@ async function _cloudCheck(){
 }
 window.addEventListener('load',_cloudCheck);
 window.addEventListener('hashchange',_cloudCheck);
+</script>
+<script>
+// Purane orders wapas laao: address ke aakhir me #recover. Is browser me padi copy se, sirf cloud me MISSING rows jodta hai.
+async function _recoverScreen(){
+  if(location.hash!=='#recover'||document.getElementById('recBox')) return;
+  const box=document.createElement('div'); box.id='recBox';
+  box.style.cssText='position:fixed;inset:0;z-index:200000;background:#fff;color:#000;padding:20px;overflow:auto;font:15px/1.6 monospace';
+  document.body.appendChild(box);
+  const out=document.createElement('div'); out.style.whiteSpace='pre-wrap'; box.appendChild(out);
+  out.textContent='Is browser me padi orders ki copy dhoondh raha hu...';
+  const found=new Map();
+  const add=list=>(Array.isArray(list)?list:[]).forEach(x=>{
+    if(!x) return;
+    const o=_toCamel_orders(x), d=o.date||(o.ts?tsToIST(o.ts):'');
+    if(!o.awb||!d||!(o.orderId||o.sku)) return;
+    const k=o.awb+'_'+d; if(!found.has(k)) found.set(k,{...o,date:d});
+  });
+  try{ add(await storeGetAll('orders')); }catch(e){}
+  try{
+    const db=await idbOpen();
+    const all=await new Promise(res=>{const q=db.transaction('dm_cache','readonly').objectStore('dm_cache').getAll();q.onsuccess=()=>res(q.result||[]);q.onerror=()=>res([]);});
+    all.filter(e=>/orders/i.test(String(e.table))).forEach(e=>add(e.data));
+  }catch(e){}
+  const rows=[...found.values()].sort((a,b)=>a.date.localeCompare(b.date));
+  const per={}; rows.forEach(o=>per[o.date]=(per[o.date]||0)+1);
+  out.textContent='Is browser me mile orders: '+rows.length+'\n\n'+Object.entries(per).map(([d,n])=>d+' : '+n).join('\n')+'\n';
+  if(!rows.length){ out.textContent+='\nIs browser me kuch nahi mila. Dusre computer / browser par bhi yahi address kholo.'; return; }
+  const btn=(label,fn)=>{const b=document.createElement('button');b.textContent=label;b.style.cssText='margin:12px 8px 0 0;padding:12px 16px;font-weight:700';b.onclick=()=>fn(b);box.appendChild(b);};
+  btn('1. CSV backup download karo',()=>_csvDownload('recovered_orders.csv',rows.map(_toSnake_orders)));
+  btn('2. Missing orders cloud me wapas dalo',async b=>{
+    if(!window.confirm('Cloud me jo orders nahi hain wo jod diye jayenge. Pehle se maujood data nahi badlega. Chalu karein?')) return;
+    b.disabled=true; let ok=0, fail=0, err='';
+    for(let i=0;i<rows.length;i+=200){
+      const part=rows.slice(i,i+200);
+      try{
+        const res=await fetch(SUPABASE_URL+'/rest/v1/orders?on_conflict=awb,date',{method:'POST',headers:{'apikey':SUPABASE_KEY,'Authorization':'Bearer '+SUPABASE_KEY,'Content-Type':'application/json','Prefer':'resolution=ignore-duplicates,return=minimal'},body:JSON.stringify(part.map(_toSnake_orders))});
+        if(res.ok) ok+=part.length; else { fail+=part.length; err=(await res.text()).slice(0,200); }
+      }catch(e){ fail+=part.length; err=e.message; }
+      b.textContent='Ho raha hai: '+(i+part.length)+' / '+rows.length;
+    }
+    try{ const db=await idbOpen(); const st=db.transaction('dm_cache','readwrite').objectStore('dm_cache');
+      st.getAllKeys().onsuccess=e=>e.target.result.filter(k=>/^rep(T)?_orders_/.test(String(k))).forEach(k=>st.delete(k)); }catch(e){}
+    b.textContent=fail?'Kuch fail hue: '+fail+' | '+err:'Ho gaya. '+ok+' orders check karke cloud me hain.';
+  });
+}
+window.addEventListener('load',_recoverScreen);
+window.addEventListener('hashchange',_recoverScreen);
 </script>
 </body>
 </html>
