@@ -2,6 +2,69 @@
 <html lang="en">
 <head>
 <meta charset="UTF-8">
+<script>
+/* ===== LOGIN: cloud ki har request login wale token se jaati hai ===== */
+(function(){
+  const KEY='sp_auth', realFetch=window.fetch.bind(window);
+  const read=()=>{try{return JSON.parse(localStorage.getItem(KEY));}catch(e){return null;}};
+  const save=d=>localStorage.setItem(KEY,JSON.stringify({a:d.access_token,r:d.refresh_token,exp:Date.now()+d.expires_in*1000}));
+  const authCall=(grant,body)=>realFetch(SUPABASE_URL+'/auth/v1/token?grant_type='+grant,{method:'POST',headers:{apikey:SUPABASE_KEY,'Content-Type':'application/json'},body:JSON.stringify(body)});
+  let refreshing=null;
+  async function token(){
+    const s=read();
+    if(!s){ showLogin(); throw new Error('Login zaroori hai'); }
+    if(s.exp-Date.now()>60000) return s.a;
+    if(!refreshing) refreshing=(async()=>{
+      const res=await authCall('refresh_token',{refresh_token:s.r});
+      if(res.ok){ const d=await res.json(); save(d); return d.access_token; }
+      const now=read(); if(now&&now.r!==s.r) return now.a; // dusre tab ne refresh kar diya
+      if(res.status===400||res.status===401){ localStorage.removeItem(KEY); showLogin(); }
+      throw new Error('Login dobara karo');
+    })().finally(()=>{refreshing=null;});
+    return refreshing;
+  }
+  window.fetch=async function(input,init){
+    const url=typeof input==='string'?input:((input&&input.url)||'');
+    if(!url.includes('.supabase.co/rest/')) return realFetch(input,init);
+    const h=new Headers((init&&init.headers)||{});
+    h.set('Authorization','Bearer '+await token());
+    return realFetch(input,Object.assign({},init,{headers:h}));
+  };
+  function showLogin(){
+    if(!document.body){ document.addEventListener('DOMContentLoaded',showLogin); return; }
+    if(document.getElementById('spLogin')) return;
+    const o=document.createElement('div'); o.id='spLogin';
+    o.style.cssText='position:fixed;inset:0;z-index:300000;background:#1e1b4b;display:flex;align-items:center;justify-content:center;padding:16px';
+    const inp='width:100%;box-sizing:border-box;padding:12px;margin-top:10px;border:1px solid #cbd5e1;border-radius:8px;font-size:16px';
+    o.innerHTML='<div style="background:#fff;color:#0f172a;border-radius:14px;padding:24px;width:320px;max-width:100%">'
+      +'<div style="font-size:20px;font-weight:800">🔒 Seller Pro Login</div>'
+      +'<input id="spEmail" type="email" placeholder="Email" autocomplete="username" style="'+inp+'">'
+      +'<input id="spPass" type="password" placeholder="Password" autocomplete="current-password" style="'+inp+'">'
+      +'<div id="spErr" style="color:#dc2626;font-size:13px;margin-top:8px"></div>'
+      +'<button id="spBtn" style="'+inp+';background:#6d28d9;color:#fff;font-weight:700;border:0">Login</button></div>';
+    document.body.appendChild(o);
+    const go=async()=>{
+      const err=document.getElementById('spErr'); err.textContent='Ruko...';
+      try{
+        const res=await authCall('password',{email:document.getElementById('spEmail').value.trim(),password:document.getElementById('spPass').value});
+        const d=await res.json();
+        if(!res.ok){ err.textContent=d.error_description||d.msg||'Login fail'; return; }
+        save(d); location.reload();
+      }catch(e){ err.textContent='Internet check karo: '+e.message; }
+    };
+    document.getElementById('spBtn').onclick=go;
+    document.getElementById('spPass').onkeydown=e=>{ if(e.key==='Enter') go(); };
+  }
+  document.addEventListener('DOMContentLoaded',()=>{
+    if(!read()){ showLogin(); return; }
+    const b=document.createElement('button'); b.textContent='Logout';
+    b.style.cssText='position:fixed;left:8px;bottom:8px;z-index:9999;font-size:11px;padding:4px 8px;opacity:.7';
+    b.onclick=()=>{ if(confirm('Logout karna hai?')){ localStorage.removeItem(KEY); location.reload(); } };
+    document.body.appendChild(b);
+  });
+})();
+</script>
+
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 
 <title>Seller Pro</title>
