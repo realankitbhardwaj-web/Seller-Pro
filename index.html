@@ -19116,5 +19116,38 @@ window.addEventListener('hashchange',_recoverScreen);
   window._spBk={group,cell,manual:()=>backup(val('dmBackupFrom'),val('dmBackupTo'),true)};
 })();
 </script>
+<script>
+/* ===== Aaj ka hisaab (cloud ki ginti) ===== */
+(function(){
+  const L=[['Orders','orders','date'],['Pkt ID','dispatch','order_date'],['Returns','returns','date'],['Cancels','cancels','date'],['IN/OUT','stock_in','date']];
+  async function count(t,col,day){
+    const r=await fetch(SUPABASE_URL+'/rest/v1/'+t+'?select='+col+'&limit=1&'+col+'=eq.'+day,{headers:{apikey:SUPABASE_KEY,Authorization:'Bearer '+SUPABASE_KEY,Prefer:'count=exact'}});
+    const m=r.ok&&(r.headers.get('content-range')||'').match(/\/(\d+)$/);
+    return m?Number(m[1]):null;
+  }
+  async function show(el){
+    const day=getTodayStr(), out=el.querySelector('#hsOut');
+    out.textContent='⏳ Cloud se gin raha hoon...';
+    const n=await Promise.all(L.map(x=>count(x[1],x[2],day).catch(()=>null)));
+    let txt=day+'\n'+L.map((x,i)=>x[0]+': '+(n[i]===null?'?':n[i])).join('\n'), color='#15803d';
+    const o=n[0], p=n[1];
+    if(n.includes(null)){ txt+='\n\n⚠️ Kuch ginti nahi aayi — internet/login check karein.'; color='#b45309'; }
+    else if(p>0&&o===0){ txt+='\n\n❌ Pkt ID hain par ORDERS 0 hain! Aaj ke labels dobara process karein.'; color='#dc2626'; }
+    else if(o<p*0.5){ txt+='\n\n⚠️ Orders, Pkt ID ke aadhe se bhi kam hain. Check karein.'; color='#b45309'; }
+    out.textContent=txt; out.style.color=color;
+  }
+  document.addEventListener('DOMContentLoaded',()=>{
+    const at=document.getElementById('dmBackupBtn'); if(!at) return;
+    const card=at.parentElement;
+    const el=document.createElement('div');
+    el.style.cssText='margin-bottom:12px;padding:12px 14px;border:1.5px solid #bfdbfe;border-radius:14px;background:#fff;color:#111827';
+    el.innerHTML='<div style="display:flex;justify-content:space-between;align-items:center"><b>📊 Aaj ka hisaab</b><button type="button" id="hsBtn" style="padding:5px 12px;border-radius:8px">🔄 Refresh</button></div><div id="hsOut" role="status" style="margin-top:8px;font-size:13px;font-weight:700;line-height:1.7;white-space:pre-line"></div>';
+    card.before(el);
+    el.querySelector('#hsBtn').onclick=()=>show(el);
+    // screen par aate hi apne aap ginti
+    new IntersectionObserver(es=>{ if(es.some(e=>e.isIntersecting)&&localStorage.getItem('sp_auth')) show(el); }).observe(el);
+  });
+})();
+</script>
 </body>
 </html>
