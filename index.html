@@ -2213,7 +2213,7 @@ body.dark .sp-inf2d{box-shadow:0 6px 32px rgba(0,0,0,.4);}
       <!-- Data Backup Section — IndexedDB clear ke turant baad -->
       <div style="margin-top:10px;background:#f0fdf4;border:1.5px solid #86efac;border-radius:12px;padding:12px 14px">
         <div style="font-size:11px;font-weight:800;color:#059669;margin-bottom:8px;display:flex;align-items:center;gap:6px">💾 Data Backup</div>
-        <div style="font-size:10px;font-weight:600;color:#6b7280;margin-bottom:10px;line-height:1.5">Cloud data ek CSV file me download karo, isi file se restore hota hai. Date select karo to Orders, Cancels, Returns, Dispatch utni date ke aayenge (stock aur SKU poora); khaali chhodo to sab data.</div>
+        <div style="font-size:10px;font-weight:600;color:#6b7280;margin-bottom:10px;line-height:1.5">Backup me 2 file aati hain: CSV (restore ke liye) aur Excel (dekhne ke liye). Date select karo to Orders, Cancels, Returns, Dispatch utni date ke aayenge (stock aur SKU poora); khaali chhodo to sab data.</div>
         <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:8px">
           <div><label for="dmBackupFrom" style="display:block;font-size:10px;font-weight:800;color:#047857;margin-bottom:3px">📅 From (optional)</label><input type="date" id="dmBackupFrom" style="padding:8px 9px;border-radius:9px;border:1.5px solid #bbf7d0;background:#fff;color:#111827;font-size:12px;font-weight:600;font-family:'Outfit',sans-serif;outline:none;width:100%;box-sizing:border-box"></div>
           <div><label for="dmBackupTo" style="display:block;font-size:10px;font-weight:800;color:#047857;margin-bottom:3px">📅 Is date tak (To)</label><input type="date" id="dmBackupTo" style="padding:8px 9px;border-radius:9px;border:1.5px solid #bbf7d0;background:#fff;color:#111827;font-size:12px;font-weight:600;font-family:'Outfit',sans-serif;outline:none;width:100%;box-sizing:border-box"></div>
@@ -2222,9 +2222,8 @@ body.dark .sp-inf2d{box-shadow:0 6px 32px rgba(0,0,0,.4);}
           <button type="button" onclick="dmBackupQuickRange(0)" style="padding:5px 10px;border-radius:14px;border:1.5px solid #bbf7d0;background:#fff;color:#047857;font-size:10.5px;font-weight:800;font-family:'Outfit',sans-serif;cursor:pointer">Aaj tak</button>
           <button type="button" onclick="dmBackupQuickRange(30)" style="padding:5px 10px;border-radius:14px;border:1.5px solid #bbf7d0;background:#fff;color:#047857;font-size:10.5px;font-weight:800;font-family:'Outfit',sans-serif;cursor:pointer">Last 30 din</button>
           <button type="button" onclick="dmBackupQuickRange(90)" style="padding:5px 10px;border-radius:14px;border:1.5px solid #bbf7d0;background:#fff;color:#047857;font-size:10.5px;font-weight:800;font-family:'Outfit',sans-serif;cursor:pointer">Last 90 din</button>
-          <button type="button" onclick="dmBackupQuickRange(-1)" style="padding:5px 10px;border-radius:14px;border:1.5px solid #fecaca;background:#fff;color:#dc2626;font-size:10.5px;font-weight:800;font-family:'Outfit',sans-serif;cursor:pointer">✕ Clear (Sab data)</button>
         </div>
-        <button id="dmBackupBtn" onclick="window._spBk.manual()" style="display:block;width:100%;padding:10px;border-radius:9px;border:none;background:linear-gradient(135deg,#059669,#047857);color:#fff;font-weight:800;cursor:pointer;font-size:12px;font-family:'Outfit',sans-serif;box-shadow:0 3px 10px rgba(5,150,105,.3)">📥 Backup Download Karo (CSV)</button>
+        <button id="dmBackupBtn" onclick="window._spBk.manual()" style="display:block;width:100%;padding:10px;border-radius:9px;border:none;background:linear-gradient(135deg,#059669,#047857);color:#fff;font-weight:800;cursor:pointer;font-size:12px;font-family:'Outfit',sans-serif;box-shadow:0 3px 10px rgba(5,150,105,.3)">📥 Backup Download Karo (CSV + Excel)</button>
       </div>
     </div>
 
@@ -5630,7 +5629,7 @@ async function dmDownloadFullBackup(){
   }
   const rangeLabel=(dateFrom||dateTo)?(dateFrom||'start')+' → '+(dateTo||'aaj'):'Sab dates';
   const btn=document.getElementById('dmBackupBtn');
-  const btnDefault='📥 Backup Download Karo (CSV)';
+  const btnDefault='📥 Backup Download Karo (CSV + Excel)';
   window._dmBackupBusy=true;
   if(btn){btn.disabled=true;btn.style.opacity='.75';}
   toast('📥 Cloud data fetch ho raha hai ('+rangeLabel+')...','#7c3aed',3000);
@@ -18980,13 +18979,45 @@ window.addEventListener('hashchange',_recoverScreen);
     }
   }
   const cell=v=>'"'+(v==null?NUL:typeof v==='object'?JSON.stringify(v):String(v)).replace(/"/g,'""')+'"';
+  function excelBook(data){
+    const wb=XLSX.utils.book_new();
+    for(const t of Object.keys(T)){
+      const rows=data.filter(r=>r._table===t); if(!rows.length) continue;
+      const cols=[...new Set(rows.flatMap(Object.keys))].filter(c=>c!=='_table');
+      const ws=XLSX.utils.aoa_to_sheet([cols].concat(rows.map(r=>cols.map(c=>r[c]==null?'':typeof r[c]==='object'?JSON.stringify(r[c]):String(r[c])))));
+      ws['!cols']=cols.map(c=>({wch:Math.min(Math.max(c.length,...rows.slice(0,200).map(r=>String(r[c]??'').length))+2,32)}));
+      XLSX.utils.book_append_sheet(wb,ws,t);
+    }
+    return wb;
+  }
+  // status box: kaam chalne tak screen par rehta hai, baad me OK dabane par hatta hai
+  function box(msg,color,done){
+    let b=document.getElementById('bkBox');
+    if(!b){
+      b=document.createElement('div'); b.id='bkBox'; b.setAttribute('role','status');
+      b.style.cssText='position:fixed;left:12px;right:12px;bottom:80px;max-width:460px;margin:0 auto;z-index:100000;padding:14px;border-radius:12px;color:#fff;font:700 13px/1.5 sans-serif;box-shadow:0 6px 24px rgba(0,0,0,.35);white-space:pre-line';
+      document.body.appendChild(b);
+    }
+    b.style.background=color; b.textContent=msg;
+    if(done){
+      const x=document.createElement('button'); x.type='button'; x.textContent='OK';
+      x.style.cssText='display:block;margin-top:8px;padding:6px 22px;border:0;border-radius:8px;background:#fff;color:#111;font-weight:800';
+      x.onclick=()=>b.remove(); b.appendChild(x);
+    }
+  }
+  const why=e=>!navigator.onLine?'Internet band hai.':/Failed to fetch|NetworkError/i.test(e.message)?'Internet slow ya toot gaya.':/401|403|Login/i.test(e.message)?'Login dobara karein.':e.message;
   async function backup(from,to,manual){
     if(from&&to&&from>to){ say('⚠️ From date, To date se badi nahi ho sakti','#dc2626'); return; }
     if(busy) return; busy=true;
     try{
-      say('📥 Backup ban raha hai...','#7c3aed',3000);
+      box('⏳ Backup ban raha hai... app band mat karein','#6d28d9');
       const data=[];
-      for(const t of Object.keys(T)) for(const row of await fetchAll(t,from,to)) data.push(Object.assign({_table:t},row));
+      let n=0; const total=Object.keys(T).length;
+      for(const t of Object.keys(T)){
+        box('⏳ Backup: '+(++n)+'/'+total+' — '+t+'\n'+data.length+' rows aa gayi. App band mat karein','#6d28d9');
+        for(const row of await fetchAll(t,from,to)) data.push(Object.assign({_table:t},row));
+      }
+      box('⏳ File ban rahi hai ('+data.length+' rows)...','#6d28d9');
       if(!data.length) throw new Error('koi data nahi mila');
       const cols=[...new Set(data.flatMap(Object.keys))];
       const txt='\ufeff'+[cols.map(cell).join(',')].concat(data.map(r=>cols.map(c=>c in r?cell(r[c]):'').join(','))).join('\r\n');
@@ -18994,9 +19025,16 @@ window.addEventListener('hashchange',_recoverScreen);
       a.href=URL.createObjectURL(new Blob([txt],{type:'text/csv'}));
       a.download='sellerpro_backup_'+((from||to)?(from||'start')+'_to_'+(to||getTodayStr()):getTodayStr())+'.csv';
       document.body.appendChild(a); a.click(); a.remove();
+      // dekhne ke liye Excel: har table ki alag sheet, sab kuch text (AWB poora dikhe)
+      let excelOk=true, excelErr='';
+      box('⏳ Excel ban rahi hai...','#6d28d9');
+      try{
+        await _ensureLib('xlsx');
+        XLSX.writeFile(excelBook(data), a.download.replace(/csv$/,'xlsx'));
+      }catch(e){ excelOk=false; excelErr=why(e); console.warn('[backup excel]',e); }
       if(!manual) localStorage.setItem(LAST,String(Date.now()));
-      say('✅ Backup download hua: '+data.length+' rows. Downloads folder check karo');
-    }catch(e){ say('⚠️ Backup FAIL: '+e.message,'#dc2626',9000); }
+      box(excelOk?'✅ '+data.length+' rows: CSV aur Excel browser ko de di.\nDownloads folder me dono file check karein.':'⚠️ CSV download ho gayi, Excel nahi bani.\nWajah: '+excelErr, excelOk?'#15803d':'#b45309', true);
+    }catch(e){ box('❌ Backup FAIL\nWajah: '+why(e)+'\n('+e.message+')','#dc2626',true); }
     finally{ busy=false; }
   }
   function parse(s){
