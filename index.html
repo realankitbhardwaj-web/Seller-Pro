@@ -9988,6 +9988,7 @@ function dmRenderSkuInCloud(){
   }).join('');
   return `
     ${selBar}
+    <button type="button" onclick="dmExportSkuCsv()" style="display:block;width:100%;padding:11px;margin-bottom:10px;border-radius:10px;border:1.5px solid #059669;background:#f0fdf4;color:#047857;font-family:'Outfit',sans-serif;font-size:12px;font-weight:800;cursor:pointer">📥 Mapped SKUs CSV Download Karo</button>
     <div style="margin-bottom:10px">
       <input id="dmSkuSearchCloud" type="text" placeholder="🔍 Product name ya SKU search..." oninput="if(_dmActiveFilter==='sku_mapped')dmRenderDetail()" value="${q.replace(/"/g,'&quot;')}"
         style="width:100%;padding:9px 12px;background:var(--bg);border:1.5px solid var(--border);border-radius:10px;font-family:'Outfit',sans-serif;font-size:12px;font-weight:600;color:var(--text);outline:none;box-sizing:border-box"/>
@@ -10107,15 +10108,22 @@ function dmSaveProductNamesCloud(){
   if(grid){ let cards=''; for(const s of DM_STORES){const rows=_dmCloudData[s.cloud];let cnt=rows!==undefined?rows.length:'⚠️';if(s.cloud==='dispatch'&&Array.isArray(rows)){cnt=new Set(rows.map(r=>(r.packet_id||r.packetId||'').trim()).filter(Boolean)).size;}cards+=dmCard(s.icon,s.label,cnt,s.color,s.cloud);}cards+=dmCard('🏷️','SKU Mapped',Object.keys(skuMaster||{}).length,'#0ea5e9','sku_mapped');cards+=dmCard('📋','Product Names',productNamesList.length,'#059669','product_names');grid.innerHTML=cards; }
 }
 function dmExportSkuCsv(){
-  const entries = Object.entries(skuMaster||{});
+  // sirf mapped SKUs (product name wale), product wise sorted
+  const entries = Object.entries(skuMaster||{}).filter(([s,p])=>p)
+    .sort((a,b)=>String(a[1]).localeCompare(String(b[1])) || a[0].localeCompare(b[0]));
   if(!entries.length){ toast('Koi SKU data nahi','#dc2626'); return; }
-  const csv = 'SKU,Product Name\n' + entries.map(([s,p])=>'"'+s+'",'+('"'+p.replace(/"/g,'""')+'"')).join('\n');
-  const blob = new Blob([csv],{type:'text/csv'});
+  const cell = v => '"'+String(v).replace(/"/g,'""')+'"';
+  const csv = 'SKU,Product Name\r\n' + entries.map(([s,p])=>cell(s)+','+cell(p)).join('\r\n');
+  // BOM: Excel me Hindi / special characters sahi dikhen
+  const blob = new Blob(['\uFEFF'+csv],{type:'text/csv;charset=utf-8'});
   const a = document.createElement('a');
   a.href = URL.createObjectURL(blob);
   a.download = 'SKU_Mapping_'+getTodayStr()+'.csv';
+  document.body.appendChild(a);
   a.click();
-  toast('📥 SKU mapping CSV download ho gaya','#059669');
+  a.remove();
+  setTimeout(()=>URL.revokeObjectURL(a.href),5000);
+  toast('📥 '+entries.length+' SKUs ki CSV download ho gayi','#059669');
 }
 async function dmCloudDeleteLiveStock(){
   if(!SUPABASE_ENABLED){toast('Supabase connected nahi','#dc2626');return;}
