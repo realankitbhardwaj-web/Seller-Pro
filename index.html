@@ -5712,8 +5712,27 @@ async function idbCacheSweepExpired(){
   }catch(e){console.warn('[idbCacheSweepExpired]',e);}
 }
 // ────────────────────────────────────────────────────────────────────────────
+// ── Mixed order (ek AWB me alag alag SKU): items=[{sku,qty}] ──
+function _parseItems(v){ try{ if(typeof v==='string') v=JSON.parse(v); }catch(e){ return null; } return Array.isArray(v)&&v.length>1?v:null; }
+function _splitItems(rows){
+  return (rows||[]).flatMap(r=>{
+    const it=_parseItems(r.items); if(!it) return [r];
+    return it.map(x=>{ const n=skuLookup(x.sku)||x.sku; return {...r,items:null,sku:x.sku,qty:Number(x.qty)||1,productName:n,product_name:n}; });
+  });
+}
+let _itemsCol=null;
+async function _itemsReady(){
+  if(_itemsCol) return true;
+  if(!SUPABASE_ENABLED) return false;
+  try{
+    const r=await fetch(SUPABASE_URL+'/rest/v1/orders?select=items&limit=1',{headers:{'apikey':SUPABASE_KEY,'Authorization':'Bearer '+SUPABASE_KEY}});
+    if(r.ok){ _itemsCol=true; if(!_CLOUD_SELECT_MAP.orders.endsWith(',items')) _CLOUD_SELECT_MAP.orders+=',items'; return true; }
+  }catch(e){}
+  return false;
+}
 function _toSnake_orders(r){
   return {
+    ...(_itemsCol?{items:_parseItems(r.items)}:{}),
     awb: r.awb||'',
     order_id: r.orderId||r.order_id||'',
     sku: r.sku||'',
@@ -5741,7 +5760,8 @@ function _toCamel_orders(r){
     productName: r.product_name||r.productName||'',
     name: r.name||'',
     pincode: r.pincode||'',
-    orderStatus: r.order_status||r.orderStatus||null
+    orderStatus: r.order_status||r.orderStatus||null,
+    items: _parseItems(r.items)
   };
 }
 async function idbGet(awb){
@@ -6192,7 +6212,7 @@ function lCheckAllMapped(){
   // lCurrentBatchOrders ko priority dete hain.
   const _lo=(lCurrentBatchOrders&&lCurrentBatchOrders.length)?lCurrentBatchOrders:lOrders;
   if(!_lo.length)return;
-  const allSkus=[...new Set(_lo.map(r=>r.sku).filter(s=>s&&s!=='(SKU unreadable)'))];
+  const allSkus=[...new Set(_splitItems(_lo).map(r=>r.sku).filter(s=>s&&s!=='(SKU unreadable)'))];
   const unmapped=allSkus.filter(s=>!skuLookup(s));
   const gate=document.getElementById('lSortDownloadGate');
   const dl=document.getElementById('lDL');
@@ -6455,7 +6475,7 @@ async function lAutoMergeSKUs(){
   if(!lOrders.length){toast('Pehle PDF process karo','#dc2626');return;}
   const productGroups={}; // {productName: [sku1, sku2, ...]}
   const skuMap=new Map();
-  lOrders.forEach(r=>skuMap.set(r.sku,(skuMap.get(r.sku)||0)+r.qty));
+  _splitItems(lOrders).forEach(r=>skuMap.set(r.sku,(skuMap.get(r.sku)||0)+r.qty));
   let mergeCount=0;
   for(const [sku] of skuMap){
     const product=skuLookup(sku);
@@ -6469,7 +6489,7 @@ async function lAutoMergeSKUs(){
     const shortest=skus.reduce((a,b)=>a.length<=b.length?a:b);
     for(const sku of skus){
       if(sku!==shortest){
-        lOrders.forEach(r=>{if(r.sku===sku)r.sku=shortest;});
+        lOrders.forEach(r=>{if(r.sku===sku)r.sku=shortest; (r.items||[]).forEach(x=>{if(x.sku===sku)x.sku=shortest;});});
         mergeCount++;
       }
     }
@@ -6549,6 +6569,7 @@ const _ORDERS_CACHE_MAX_AGE = 15*60*1000; // 15 min — egress bachao, baar baar
 const _FP_COOLDOWN = 5*60*1000;
 let _fpLastCheck = { orders:0, dispatch:0, cancels:0, returns:0, productNames:0, stockIn:0 };
 async function ordersLoad(forceRefresh){
+  await _itemsReady();
   // In-memory debounce — same session mein bar-bar (jaise tab switch) turant re-fetch
   // na ho, isliye 15 min tak jo RAM mein hai wahi dikhao. Yeh disk/cloud ko touch
   // nahi karta, sirf "abhi-abhi dikhaya" wala turant-repeat rokta hai.
@@ -6631,6 +6652,7 @@ async function _cleanupNoAwbDupes(rows,today){
   }
 }
 async function ordersSave(){
+  if(!await _itemsReady() && lOrders.some(r=>r.items)) toast('⚠️ Mixed order save ke liye Supabase me items column wala SQL chalao','#dc2626',10000);
   const today=getTodayStr();
   const now=Date.now();
   const newRows=lOrders.map(r=>({...r,date:r.date||today,ts:r.ts||now,productName:r.productName||skuLookup(r.sku)||''}));
@@ -7947,6 +7969,18 @@ function mkLines(ct, flipkartMode){
   return lines;
 }
 function extractMeesho(lines){
+  const r=_msFirstRow(lines); if(!r) return r;
+  const mix={};
+  for(const l of lines){
+    if(/tax\s*invoice/i.test(l)) break;
+    const m=l.trim().match(/^(\S{3,})\s+(?:Free\s+Size|[A-Za-z]\S*)\s+(\d{1,2})\s+.*\d{8,}_\d+$/i);
+    if(m) mix[m[1]]=(mix[m[1]]||0)+Number(m[2]);
+  }
+  const items=Object.entries(mix).map(([sku,qty])=>({sku,qty}));
+  if(items.length>1){ r.items=items; r.sku=items[0].sku; r.qty=items.reduce((t,x)=>t+x.qty,0); }
+  return r;
+}
+function _msFirstRow(lines){
   const txt=lines.join('\n');
   if(!txt.includes('Product Details'))return null;
   const c=detectCourier(txt,'meesho',window._lastRawItems||[]);
@@ -8036,6 +8070,7 @@ function extractFlipkart(lines,rawItems){
     const m=line.match(/^\s*(?:\d{1,2}\s+)?(?:\d{1,3}\s*QTY\s*[-\u2013:]\s*)?([^|\s]+)\s*\|/i);
     if(m) mix[m[1]]=(mix[m[1]]||0)+parseInt(n.str,10);
   });
+  if(Object.keys(mix).length>1){ r.items=Object.entries(mix).map(([sku,qty])=>({sku,qty})); r.sku=r.items[0].sku; }
   if(Object.keys(mix).length>1) r.mix=Object.entries(mix).map(([k,v])=>k+' x'+v).join(', ');
   return r;
 }
@@ -8285,6 +8320,12 @@ function _amzParseInvoice(items,lines){
       if(all.length) sku=all[all.length-1];
     }
     if(sku) out.sku=sku;
+    if(qh){   // ek invoice me alag alag products
+      const skus=[...dtxt.matchAll(/\bB0[0-9A-Z]{8}\b\s*\(\s*([^()]*?)\s*\)/g)].map(r=>clean(r[1])).filter(ok);
+      const qs=it.filter(x=>/^\d{1,3}$/.test(x.s.trim())&&x.x>=qh.x-14&&x.x<=qh.x+22&&x.y<yTop&&x.y>yBot).sort((a,b)=>b.y-a.y).map(x=>Number(x.s));
+      const mix={}; if(skus.length===qs.length) skus.forEach((k,n)=>mix[k]=(mix[k]||0)+qs[n]);
+      if(Object.keys(mix).length>1) out.items=Object.entries(mix).map(([sku,qty])=>({sku,qty}));
+    }
     if(qh){
       const q=it.filter(x=>/^\d{1,3}$/.test(x.s.trim())&&x.x>=qh.x-14&&x.x<=qh.x+22&&x.y<yTop&&x.y>yBot).sort((a,b)=>b.y-a.y)[0];
       if(q) out.qty=parseInt(q.s.trim(),10)||0;
@@ -8484,6 +8525,7 @@ async function processSinglePDF(fileItem, onPageProgress){
         meta.parsed=_amzParseInvoice(ct.items,lines);
         const pr=meta.parsed;
         if(pr.sku) row={...(row||{courier:detectCourier(lines.join('\n'),'amazon')||'Amazon Logistics'}),sku:pr.sku,qty:pr.qty||(row&&row.qty)||1};
+          if(pr.items){ row.items=pr.items; row.sku=pr.items[0].sku; row.qty=pr.items.reduce((t,x)=>t+x.qty,0); }
       } else if(!amzGeomTried){
         amzGeomTried=true; amzGeom=await _amzGeomFromPage(pg);   // label image ka placement (ek baar)
       }
@@ -9017,7 +9059,7 @@ async function lProcess(){
     if(lt2btn) lTab('lt2',lt2btn);
     const res=document.getElementById('lRes');
     if(res&&res.style.display!=='none') res.scrollIntoView({behavior:'smooth',block:'start'});
-    const allSkus=[...new Set(lOrders.map(r=>r.sku).filter(s=>s&&s!=='(SKU unreadable)'))];
+    const allSkus=[...new Set(_splitItems(lOrders).map(r=>r.sku).filter(s=>s&&s!=='(SKU unreadable)'))];
     const unmapped=allSkus.filter(s=>!skuLookup(s));
     if(unmapped.length>0){
       toast(`⚠️ ${unmapped.length} SKU unmapped — pehle row already selected hai, Enter dabao`,'#d97706');
@@ -10863,11 +10905,12 @@ function lRender(){
   // panel sirf-abhi-process-kiye-huye batch ki jagah poora cloud history
   // count (jaise 8019) dikhane lag jaata tha. Ab sirf isi batch ka data
   // (lCurrentBatchOrders) use karte hain jab available ho.
-  const _lo = (lCurrentBatchOrders && lCurrentBatchOrders.length) ? lCurrentBatchOrders : lOrders;
+  const _raw = (lCurrentBatchOrders && lCurrentBatchOrders.length) ? lCurrentBatchOrders : lOrders;
+  const _lo = _splitItems(_raw);
   const _lRes=document.getElementById('lRes');if(_lRes)_lRes.style.display='block';
   const tq=_lo.reduce((s,r)=>s+(r.qty||0),0),us=new Set(_lo.map(r=>r.sku)).size,uc=new Set(_lo.map(r=>r.courier)).size;
   const uprod=new Set(_lo.map(r=>skuLookup(r.sku)||r.sku).filter(Boolean)).size;
-  ['lsO','lsQ','lsS','lsP','lsC'].forEach((id,i)=>{const _el=document.getElementById(id);if(_el)_el.textContent=[_lo.length,tq,us,uprod,uc][i];});
+  ['lsO','lsQ','lsS','lsP','lsC'].forEach((id,i)=>{const _el=document.getElementById(id);if(_el)_el.textContent=[_raw.length,tq,us,uprod,uc][i];});
   const cv={};_lo.forEach(r=>cv[r.courier]=(cv[r.courier]||0)+r.qty);
   const total=Math.max(tq,1);
   const cStyle={
@@ -11478,7 +11521,7 @@ async function lDlXL(){
   const wb=XLSX.utils.book_new();
   const getDisplayName = sku => skuLookup(sku) || sku;
   const prodMap = new Map();
-  _xlOrders.forEach(r => {
+  _splitItems(_xlOrders).forEach(r => {
     const pName = getDisplayName(r.sku);
     if(!prodMap.has(pName)) prodMap.set(pName, {couriers: {}, total: 0});
     const entry = prodMap.get(pName);
@@ -13946,6 +13989,7 @@ async function repGenerate(){
       if(cachedOrders && cachedOrders.length){
         sourceOrders=cachedOrders;
       } else {
+        await _itemsReady();
         const allRows=await _sbPagedGet('orders','date=gte.'+oFrom+'&date=lte.'+oTo+'&select='+_CLOUD_SELECT_MAP['orders'],'date.desc,awb.asc');
         if(allRows!==null){
           sourceOrders=allRows.map(_toCamel_orders);
@@ -13962,7 +14006,8 @@ async function repGenerate(){
     if(sourceOrders.length) usingMemory=true;
   }
   if(_stale()) return;
-  sourceOrders=_dedupeNoAwb(sourceOrders);     // purani duplicate Amazon rows (cache me ho tab bhi) double count na hon
+  if(!Object.keys(skuMaster||{}).length) await skuMasterLoad().catch(()=>{});
+  sourceOrders=_splitItems(_dedupeNoAwb(sourceOrders));     // purani duplicate Amazon rows (cache me ho tab bhi) double count na hon
   let orders=sourceOrders;
   if(dateFrom||dateTo){
     orders=sourceOrders.filter(r=>{
@@ -15834,7 +15879,7 @@ async function pickerLoadFromCloud(){
       return allRows;
     }
     const [rows, cancelRows] = await Promise.all([
-      _pickerFetchAll('orders','date=eq.'+today+'&select=awb,product_name,qty,sku,platform,courier'),
+      _pickerFetchAll('orders','date=eq.'+today+'&select=awb,product_name,qty,sku,platform,courier'+((await _itemsReady())?',items':'')).then(async x=>{ if(!x) return x; if(!Object.keys(skuMaster||{}).length) await skuMasterLoad().catch(()=>{}); return _splitItems(x); }),
       _pickerFetchAll('cancels','date=eq.'+today+'&select=awb,qty').catch(()=>[])
     ]);
     if(!rows || !rows.length){
@@ -16183,19 +16228,22 @@ function pickerRenderCancelTab(){
 function pickerOnCancelAdded(awb, productName, qty){
   if(!awb || !_pickerAllRows.length) return;
   const key = awb.toUpperCase();
-  const idx = _pickerAllRows.findIndex(r=>(r.awb||'').toUpperCase()===key);
+  let idx = _pickerAllRows.findIndex(r=>(r.awb||'').toUpperCase()===key);
   if(idx === -1) return; // is order ka picker mein koi record nahi
-  const row = _pickerAllRows.splice(idx, 1)[0];
-  const resolvedName = productName || row.product_name || skuLookup(row.sku||'') || '—';
+const mixed=_pickerAllRows.filter(r=>(r.awb||'').toUpperCase()===key).length>1;
+  while((idx=_pickerAllRows.findIndex(r=>(r.awb||'').toUpperCase()===key))!==-1){
+    const row = _pickerAllRows.splice(idx, 1)[0];
+  const resolvedName = (mixed?'':productName) || row.product_name || skuLookup(row.sku||'') || '—';
   const cancelEntry = (cancelList||[]).find(c=>(c.awb||'').toUpperCase()===key);
-  _pickerCancelRows.push({product_name: resolvedName, qty: qty||row.qty||1, awb, platform: row.platform||'', courier:(cancelEntry&&cancelEntry.courier)||row.courier||'—'});
+  _pickerCancelRows.push({product_name: resolvedName, qty: mixed?row.qty:(qty||row.qty||1), awb, platform: row.platform||'', courier:(cancelEntry&&cancelEntry.courier)||row.courier||'—'});
   const pIdx = _pickerData.findIndex(p=>p.name===resolvedName);
   if(pIdx !== -1){
-    const deduct = qty||row.qty||1;
+    const deduct = mixed?row.qty:(qty||row.qty||1);
     _pickerData[pIdx].total     = Math.max(0, _pickerData[pIdx].total - deduct);
     _pickerData[pIdx].remaining = Math.min(_pickerData[pIdx].remaining, _pickerData[pIdx].total);
     if(_pickerData[pIdx].total <= 0) _pickerData.splice(pIdx, 1);
   }
+    }
   pickerUpdateTabCounts();
   if(_pickerActiveTab === 'active'){
     pickerRenderCards();
@@ -18966,7 +19014,7 @@ window.addEventListener('hashchange',_recoverScreen);
     return out;
   }
   function group(text,fileName){
-    const rows=parse(text), head=rows.shift()||[], g={};
+    const rows=parse(text), head=(rows.shift()||[]).map(h=>h.trim()), g={};
     const fromName=Object.keys(T).find(t=>fileName.startsWith('backup_'+t+'_'));
     for(const r of rows){
       const o={}; let t=fromName;
@@ -18988,8 +19036,8 @@ window.addEventListener('hashchange',_recoverScreen);
   async function restore(file){
     if(busy||!file) return; busy=true;
     try{
-      const g=group(await file.text(),file.name), names=Object.keys(g);
-      if(!names.length) throw new Error('is file me pehchana hua data nahi');
+      const text=await file.text(), g=group(text,file.name), names=Object.keys(g);
+      if(!names.length){ alert('Restore nahi hua: file me data pehchana nahi gaya.\n\nFile: '+file.name+'\nSize: '+file.size+' bytes\nShuru ke akshar: '+JSON.stringify(text.slice(0,120))+'\n\nIska screenshot bhejein.'); return; }
       if(!confirm('Restore karna hai?\n'+names.map(t=>t+': '+g[t].length).join('\n')+'\n\nSirf missing rows judengi, maujooda data nahi badlega.')) return;
       const done=[], fail=[];
       for(const t of names){
